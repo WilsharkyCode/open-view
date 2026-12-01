@@ -2,15 +2,20 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  BookOpen,
+  Calendar,
   ChevronDown,
   ExternalLink,
   GripHorizontal,
   Info,
   LayoutGrid,
   MoreHorizontal,
+  Newspaper,
   Pencil,
 } from 'lucide-react';
 import {
+  CryptoDepthResponse,
+  MarketNewsAndCalendar,
   MarketSessionInfo,
   MarketStats,
   SessionQuote,
@@ -76,6 +81,33 @@ function gmtLabel(timeZone: string, now: number): string {
   return `GMT${rounded >= 0 ? '+' : ''}${rounded}`;
 }
 
+function formatRelativeTime(epochSeconds: number): string {
+  const diff = Math.max(0, Math.floor(Date.now() / 1000) - epochSeconds);
+  if (diff < 60) return 'just now';
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  return `${Math.floor(diff / 86400)}d ago`;
+}
+
+function formatShortDate(epochSeconds: number): string {
+  return new Date(epochSeconds * 1000).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+function formatTradeTime(epochMs: number): string {
+  return new Date(epochMs).toLocaleTimeString('en-US', {
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+type DetailsTab = 'overview' | 'news' | 'book';
+
 function QuoteCard({
   label,
   quote,
@@ -127,6 +159,11 @@ export default function MarketDetailsPanel({
   const [height, setHeight] = useState(DEFAULT_HEIGHT);
   const restoredRef = useRef(false);
   const [now, setNow] = useState(0);
+  const [activeTab, setActiveTab] = useState<DetailsTab>('overview');
+  const [newsData, setNewsData] = useState<MarketNewsAndCalendar | null>(null);
+  const [loadingNews, setLoadingNews] = useState(false);
+  const [depthData, setDepthData] = useState<CryptoDepthResponse | null>(null);
+  const [loadingDepth, setLoadingDepth] = useState(false);
 
   useEffect(() => {
     // Defer to a frame so the initial (server-rendered) height hydrates first.
@@ -188,6 +225,54 @@ export default function MarketDetailsPanel({
   const isCrypto = assetType === 'crypto';
   const isForex = assetType === 'forex';
   const isStock = assetType === 'stock';
+  const effectiveTab: DetailsTab = !isCrypto && activeTab === 'book' ? 'overview' : activeTab;
+
+  useEffect(() => {
+    if (effectiveTab !== 'news' || symbol === '—') return;
+    let cancelled = false;
+    const frame = requestAnimationFrame(() => setLoadingNews(true));
+    fetch(`/api/market/news?symbol=${encodeURIComponent(symbol)}&type=${encodeURIComponent(assetType)}`)
+      .then((res) => (res.ok ? (res.json() as Promise<MarketNewsAndCalendar>) : null))
+      .then((data) => {
+        if (!cancelled && data) setNewsData(data);
+      })
+      .catch(() => {
+        // ignore network errors
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingNews(false);
+      });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+    };
+  }, [effectiveTab, symbol, assetType]);
+
+  useEffect(() => {
+    if (effectiveTab !== 'book' || !isCrypto || symbol === '—') return;
+    let cancelled = false;
+    const loadDepth = (initial: boolean) => {
+      if (initial) setLoadingDepth(true);
+      fetch(`/api/market/depth?symbol=${encodeURIComponent(symbol)}&price=${encodeURIComponent(String(lastPrice))}`)
+        .then((res) => (res.ok ? (res.json() as Promise<CryptoDepthResponse>) : null))
+        .then((data) => {
+          if (!cancelled && data) setDepthData(data);
+        })
+        .catch(() => {
+          // ignore network errors
+        })
+        .finally(() => {
+          if (!cancelled && initial) setLoadingDepth(false);
+        });
+    };
+    const frame = requestAnimationFrame(() => loadDepth(true));
+    const timer = window.setInterval(() => loadDepth(false), 3000);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      window.clearInterval(timer);
+    };
+  }, [effectiveTab, isCrypto, symbol, lastPrice]);
   const state = session?.state ?? 'closed';
   const timezone = session?.timezone ?? 'America/New_York';
   const stateLabel = isCrypto ? '24/7 market' : isForex ? '24/5 forex market' : MARKET_STATE_LABELS[state];
@@ -258,6 +343,49 @@ export default function MarketDetailsPanel({
           </div>
         </div>
 
+        {/* Panel tabs */}
+        <div className="mt-2.5 flex items-center gap-1 border-b border-[#2a2e39] pb-1.5 text-[11px]">
+          <button
+            type="button"
+            onClick={() => setActiveTab('overview')}
+            className={`rounded px-2 py-1 font-medium transition-colors ${
+              effectiveTab === 'overview'
+                ? 'bg-[#2962ff]/20 text-[#2962ff]'
+                : 'text-[#787b86] hover:bg-[#1e222d] hover:text-[#d1d4dc]'
+            }`}
+          >
+            Overview
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('news')}
+            className={`flex items-center gap-1 rounded px-2 py-1 font-medium transition-colors ${
+              effectiveTab === 'news'
+                ? 'bg-[#2962ff]/20 text-[#2962ff]'
+                : 'text-[#787b86] hover:bg-[#1e222d] hover:text-[#d1d4dc]'
+            }`}
+          >
+            <Newspaper className="h-3 w-3" />
+            <span>{isStock ? 'News & Earnings' : 'News'}</span>
+          </button>
+          {isCrypto && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('book')}
+              className={`flex items-center gap-1 rounded px-2 py-1 font-medium transition-colors ${
+                effectiveTab === 'book'
+                  ? 'bg-[#2962ff]/20 text-[#2962ff]'
+                  : 'text-[#787b86] hover:bg-[#1e222d] hover:text-[#d1d4dc]'
+              }`}
+            >
+              <BookOpen className="h-3 w-3" />
+              <span>Book & Trades</span>
+            </button>
+          )}
+        </div>
+
+        {effectiveTab === 'overview' && (
+          <>
         {/* Headline quote */}
         <div className="mt-3">
           {loading && lastPrice === 0 ? (
@@ -517,6 +645,224 @@ export default function MarketDetailsPanel({
               POST {formatExchangeTime(timezone, session.windows.postStart)}–
               {formatExchangeTime(timezone, session.windows.postEnd)}
             </div>
+          </div>
+        )}
+          </>
+        )}
+
+        {effectiveTab === 'news' && (
+          <div className="mt-2.5 space-y-3">
+            {loadingNews && !newsData ? (
+              <div className="space-y-2">
+                <div className="h-12 animate-pulse rounded bg-[#1e222d]" />
+                <div className="h-12 animate-pulse rounded bg-[#1e222d]" />
+              </div>
+            ) : newsData ? (
+              <>
+                {isStock && (newsData.nextEarningsDate || newsData.earnings.length > 0) && (
+                  <div className="rounded border border-[#2a2e39] bg-[#181c26] p-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#d1d4dc]">
+                        <Calendar className="h-3.5 w-3.5 text-[#2962ff]" />
+                        <span>Earnings Calendar</span>
+                      </div>
+                      {newsData.source === 'simulated' && (
+                        <span className="rounded bg-[#2a2e39] px-1.5 py-0.5 text-[9px] text-[#787b86]">
+                          Simulated
+                        </span>
+                      )}
+                    </div>
+                    {newsData.nextEarningsDate && (
+                      <div className="mt-1.5 flex items-center justify-between text-[11px]">
+                        <span className="text-[#9598a1]">Next report</span>
+                        <span className="font-mono font-medium text-white">
+                          {formatShortDate(newsData.nextEarningsDate)}
+                        </span>
+                      </div>
+                    )}
+                    {newsData.earnings.length > 0 && (
+                      <div className="mt-2 border-t border-[#2a2e39] pt-1.5">
+                        <div className="grid grid-cols-4 text-[9px] text-[#787b86]">
+                          <span>Period</span>
+                          <span className="text-right">Est</span>
+                          <span className="text-right">Actual</span>
+                          <span className="text-right">Surprise</span>
+                        </div>
+                        <div className="mt-1 space-y-1">
+                          {newsData.earnings.map((item, idx) => {
+                            const beat = (item.surprisePercent ?? 0) >= 0;
+                            return (
+                              <div key={`${item.date}-${idx}`} className="grid grid-cols-4 font-mono text-[10px]">
+                                <span className="text-[#9598a1]">{item.quarter || formatShortDate(item.date)}</span>
+                                <span className="text-right text-[#d1d4dc]">
+                                  {item.epsEstimate != null ? item.epsEstimate.toFixed(2) : '—'}
+                                </span>
+                                <span className="text-right text-white">
+                                  {item.epsActual != null ? item.epsActual.toFixed(2) : '—'}
+                                </span>
+                                <span className={`text-right ${beat ? 'text-[#089981]' : 'text-[#f23645]'}`}>
+                                  {item.surprisePercent != null ? signed(item.surprisePercent, '%') : '—'}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-[#d1d4dc]">Headlines</span>
+                    {!isStock && newsData.source === 'simulated' && (
+                      <span className="rounded bg-[#2a2e39] px-1.5 py-0.5 text-[9px] text-[#787b86]">
+                        Simulated
+                      </span>
+                    )}
+                  </div>
+                  {newsData.news.length === 0 ? (
+                    <div className="text-[11px] text-[#787b86]">No recent headlines found.</div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {newsData.news.map((item) => {
+                        const content = (
+                          <div className="rounded border border-[#2a2e39]/80 bg-[#181c26] p-2 transition-colors hover:border-[#363a45] hover:bg-[#1e222d]">
+                            <div className="line-clamp-2 text-[11px] font-medium leading-snug text-[#d1d4dc]">
+                              {item.title}
+                            </div>
+                            <div className="mt-1 flex items-center justify-between text-[9px] text-[#787b86]">
+                              <span>{item.publisher}</span>
+                              <span>{formatRelativeTime(item.publishedAt)}</span>
+                            </div>
+                          </div>
+                        );
+                        return item.link ? (
+                          <a
+                            key={item.id}
+                            href={item.link}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="block"
+                          >
+                            {content}
+                          </a>
+                        ) : (
+                          <div key={item.id}>{content}</div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="text-[11px] text-[#787b86]">Unable to load news right now.</div>
+            )}
+          </div>
+        )}
+
+        {effectiveTab === 'book' && isCrypto && (
+          <div className="mt-2.5 space-y-3">
+            {loadingDepth && !depthData ? (
+              <div className="space-y-2">
+                <div className="h-24 animate-pulse rounded bg-[#1e222d]" />
+                <div className="h-20 animate-pulse rounded bg-[#1e222d]" />
+              </div>
+            ) : depthData ? (
+              <>
+                {/* Order Book */}
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-[#d1d4dc]">Order Book</span>
+                    <span className="text-[9px] text-[#787b86]">
+                      {depthData.orderBook.source === 'live' ? 'Binance L2' : 'Simulated'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 pb-1 text-[9px] text-[#787b86]">
+                    <span>Price</span>
+                    <span className="text-right">Size</span>
+                    <span className="text-right">Total</span>
+                  </div>
+
+                  {/* Asks (reversed so lowest ask is closest to spread) */}
+                  {(() => {
+                    const asks = depthData.orderBook.asks.slice(0, 8);
+                    const bids = depthData.orderBook.bids.slice(0, 8);
+                    const maxAskTotal = asks[asks.length - 1]?.total || 1;
+                    const maxBidTotal = bids[bids.length - 1]?.total || 1;
+                    const maxTotal = Math.max(maxAskTotal, maxBidTotal, 1e-9);
+
+                    return (
+                      <>
+                        <div className="space-y-0.5">
+                          {[...asks].reverse().map((level, idx) => (
+                            <div
+                              key={`ask-${idx}`}
+                              className="relative grid grid-cols-3 overflow-hidden rounded-sm px-1 py-0.5 font-mono text-[10px]"
+                            >
+                              <div
+                                className="pointer-events-none absolute inset-y-0 right-0 bg-[#f23645]/15"
+                                style={{ width: `${Math.min(100, (level.total / maxTotal) * 100)}%` }}
+                              />
+                              <span className="relative text-[#f23645]">{formatPrice(level.price)}</span>
+                              <span className="relative text-right text-[#d1d4dc]">{level.quantity.toFixed(4)}</span>
+                              <span className="relative text-right text-[#9598a1]">{level.total.toFixed(3)}</span>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="my-1 flex items-center justify-between rounded bg-[#181c26] px-2 py-1 font-mono text-[10px]">
+                          <span className="text-[#787b86]">Spread</span>
+                          <span className="text-[#d1d4dc]">
+                            {formatPrice(depthData.orderBook.spread)} ({depthData.orderBook.spreadPercent.toFixed(3)}%)
+                          </span>
+                        </div>
+
+                        <div className="space-y-0.5">
+                          {bids.map((level, idx) => (
+                            <div
+                              key={`bid-${idx}`}
+                              className="relative grid grid-cols-3 overflow-hidden rounded-sm px-1 py-0.5 font-mono text-[10px]"
+                            >
+                              <div
+                                className="pointer-events-none absolute inset-y-0 right-0 bg-[#089981]/15"
+                                style={{ width: `${Math.min(100, (level.total / maxTotal) * 100)}%` }}
+                              />
+                              <span className="relative text-[#089981]">{formatPrice(level.price)}</span>
+                              <span className="relative text-right text-[#d1d4dc]">{level.quantity.toFixed(4)}</span>
+                              <span className="relative text-right text-[#9598a1]">{level.total.toFixed(3)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+
+                {/* Recent Trades */}
+                <div>
+                  <div className="mb-1 text-[11px] font-semibold text-[#d1d4dc]">Recent Trades</div>
+                  <div className="grid grid-cols-3 pb-1 text-[9px] text-[#787b86]">
+                    <span>Price</span>
+                    <span className="text-right">Size</span>
+                    <span className="text-right">Time</span>
+                  </div>
+                  <div className="space-y-0.5">
+                    {depthData.trades.slice(0, 12).map((trade) => (
+                      <div key={trade.id} className="grid grid-cols-3 px-1 py-0.5 font-mono text-[10px]">
+                        <span className={trade.isBuyerMaker ? 'text-[#f23645]' : 'text-[#089981]'}>
+                          {formatPrice(trade.price)}
+                        </span>
+                        <span className="text-right text-[#d1d4dc]">{trade.quantity.toFixed(4)}</span>
+                        <span className="text-right text-[#787b86]">{formatTradeTime(trade.time)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="text-[11px] text-[#787b86]">Unable to load order book right now.</div>
+            )}
           </div>
         )}
       </div>

@@ -185,3 +185,56 @@ export interface MarketSessionInfo {
   hasExtendedHours: boolean;
   details: MarketDetails;
 }
+
+export interface NewsItem {
+  id: string;
+  title: string;
+  publisher: string;
+  link: string;
+  publishedAt: number; // Unix seconds
+}
+
+export interface EarningsEvent {
+  date: number; // Unix seconds
+  quarter: string;
+  epsEstimate: number | null;
+  epsActual: number | null;
+  surprisePercent: number | null;
+}
+
+export interface MarketNewsAndCalendar {
+  symbol: string;
+  source: 'live' | 'simulated';
+  news: NewsItem[];
+  earnings: EarningsEvent[];
+  nextEarningsDate: number | null;
+}
+
+export interface OrderBookLevel {
+  price: number;
+  quantity: number;
+  total: number;
+}
+
+export interface OrderBookSnapshot {
+  symbol: string;
+  source: 'live' | 'simulated';
+  lastUpdateId: number;
+  bids: OrderBookLevel[];
+  asks: OrderBookLevel[];
+  spread: number;
+  spreadPercent: number;
+}
+
+export interface RecentTrade {
+  id: string;
+  price: number;
+  quantity: number;
+  time: number; // Unix ms
+  isBuyerMaker: boolean;
+}
+
+export interface CryptoDepthResponse {
+  orderBook: OrderBookSnapshot;
+  trades: RecentTrade[];
+}
