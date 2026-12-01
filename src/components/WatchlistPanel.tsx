@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { GripVertical, Plus, RefreshCw, X } from 'lucide-react';
-import { AssetType, WatchlistItem } from '@/types/trading';
+import { Bell, Download, GripVertical, Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
+import { AssetType, NamedWatchlist, WatchlistItem } from '@/types/trading';
 import WatchlistLogo from '@/components/SymbolLogo';
 import { formatPrice } from '@/lib/symbols';
 
@@ -26,6 +26,16 @@ interface WatchlistPanelProps {
   onRefreshQuotes: () => void;
   onOpenSearch: () => void;
   refreshingQuotes: boolean;
+  watchlists: NamedWatchlist[];
+  activeWatchlistId: string;
+  onSwitchWatchlist: (id: string) => void;
+  onCreateWatchlist: (name: string) => void;
+  onRenameWatchlist: (id: string, name: string) => void;
+  onDeleteWatchlist: (id: string) => void;
+  onExportWatchlists: () => void;
+  onImportWatchlists: (file: File) => void;
+  onAddAlert?: (symbol: string, price: number) => void;
+  alertCounts?: Record<string, number>;
 }
 
 export default function WatchlistPanel({
@@ -37,8 +47,21 @@ export default function WatchlistPanel({
   onRefreshQuotes,
   onOpenSearch,
   refreshingQuotes,
+  watchlists,
+  activeWatchlistId,
+  onSwitchWatchlist,
+  onCreateWatchlist,
+  onRenameWatchlist,
+  onDeleteWatchlist,
+  onExportWatchlists,
+  onImportWatchlists,
+  onAddAlert,
+  alertCounts = {},
 }: WatchlistPanelProps) {
   const [filter, setFilter] = useState<'all' | AssetType>('all');
+  const [listMenuOpen, setListMenuOpen] = useState(false);
+  const [newListName, setNewListName] = useState('');
+  const importRef = useRef<HTMLInputElement | null>(null);
   const [flashes, setFlashes] = useState<Record<string, 'up' | 'down'>>({});
   const prevPricesRef = useRef<Record<string, number>>({});
   const flashTimersRef = useRef<Record<string, number>>({});
@@ -284,6 +307,115 @@ export default function WatchlistPanel({
         </div>
       </div>
 
+      {/* Named watchlists */}
+      <div className="relative flex items-center gap-1 border-b border-[#2a2e39]/60 px-2 py-1.5">
+        <select
+          value={activeWatchlistId}
+          onChange={(event) => onSwitchWatchlist(event.target.value)}
+          title="Switch watchlist"
+          className="min-w-0 flex-1 rounded border border-[#2a2e39] bg-[#1e222d] px-1.5 py-1 text-[11px] text-[#d1d4dc] outline-none focus:border-[#2962ff]"
+        >
+          {watchlists.map((list) => (
+            <option key={list.id} value={list.id}>
+              {list.name} ({list.items.length})
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          title="Watchlist options"
+          onClick={() => setListMenuOpen((open) => !open)}
+          className="rounded px-1.5 py-1 text-[11px] text-[#787b86] hover:bg-[#2a2e39] hover:text-white"
+        >
+          •••
+        </button>
+        {listMenuOpen && (
+          <div className="absolute right-2 top-full z-30 mt-1 w-[190px] rounded-md border border-[#363a45] bg-[#1e222d] p-2 shadow-xl">
+            <div className="flex gap-1">
+              <input
+                value={newListName}
+                onChange={(event) => setNewListName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    onCreateWatchlist(newListName);
+                    setNewListName('');
+                    setListMenuOpen(false);
+                  }
+                }}
+                placeholder="New list name"
+                className="min-w-0 flex-1 rounded border border-[#363a45] bg-[#131722] px-2 py-1 text-[11px] text-white outline-none focus:border-[#2962ff]"
+              />
+              <button
+                type="button"
+                title="Create watchlist"
+                onClick={() => {
+                  onCreateWatchlist(newListName);
+                  setNewListName('');
+                  setListMenuOpen(false);
+                }}
+                className="rounded p-1 text-[#b2b5be] hover:bg-[#2a2e39] hover:text-white"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="mt-1.5 flex items-center gap-1 border-t border-[#2a2e39] pt-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const name = window.prompt('Rename watchlist', watchlists.find((l) => l.id === activeWatchlistId)?.name ?? '');
+                  if (name) onRenameWatchlist(activeWatchlistId, name);
+                  setListMenuOpen(false);
+                }}
+                className="flex items-center gap-1 rounded px-2 py-1 text-[11px] text-[#b2b5be] hover:bg-[#2a2e39] hover:text-white"
+              >
+                <Pencil className="h-3 w-3" /> Rename
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteWatchlist(activeWatchlistId);
+                  setListMenuOpen(false);
+                }}
+                className="flex items-center gap-1 rounded px-2 py-1 text-[11px] text-[#b2b5be] hover:bg-[#2a2e39] hover:text-[#f23645]"
+              >
+                <Trash2 className="h-3 w-3" /> Delete
+              </button>
+            </div>
+            <div className="mt-1 flex items-center gap-1 border-t border-[#2a2e39] pt-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onExportWatchlists();
+                  setListMenuOpen(false);
+                }}
+                className="flex items-center gap-1 rounded px-2 py-1 text-[11px] text-[#b2b5be] hover:bg-[#2a2e39] hover:text-white"
+              >
+                <Download className="h-3 w-3" /> Export
+              </button>
+              <button
+                type="button"
+                onClick={() => importRef.current?.click()}
+                className="flex items-center gap-1 rounded px-2 py-1 text-[11px] text-[#b2b5be] hover:bg-[#2a2e39] hover:text-white"
+              >
+                <Upload className="h-3 w-3" /> Import
+              </button>
+            </div>
+          </div>
+        )}
+        <input
+          ref={importRef}
+          type="file"
+          accept="application/json,.json"
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) onImportWatchlists(file);
+            event.target.value = '';
+            setListMenuOpen(false);
+          }}
+        />
+      </div>
+
       {/* Filter Tabs */}
       <div className="flex items-center gap-1 border-b border-[#2a2e39] px-2 py-1.5 text-[11px]">
         {visibleTabs.map((tab) => (
@@ -443,6 +575,25 @@ export default function WatchlistPanel({
                       ? `${isUp ? '+' : ''}${pct.toFixed(2)}%`
                       : '—'}
                   </span>
+                  {onAddAlert && item.price !== undefined && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onAddAlert(item.symbol, item.price as number);
+                      }}
+                      title={
+                        alertCounts[item.symbol]
+                          ? `${alertCounts[item.symbol]} active alert(s) — click to add`
+                          : `Set price alert for ${item.symbol}`
+                      }
+                      className={`${
+                        alertCounts[item.symbol] ? 'flex text-[#f59e0b]' : 'hidden group-hover:flex text-[#787b86]'
+                      } h-3.5 w-3.5 shrink-0 items-center justify-center rounded hover:bg-[#2a2e39] hover:text-[#f59e0b]`}
+                    >
+                      <Bell className="h-3 w-3" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={(e) => {

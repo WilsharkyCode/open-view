@@ -1,6 +1,13 @@
 import { DrawingType } from '@/types/trading';
 
-export type DrawingGroup = 'lines' | 'channels' | 'pitchforks';
+export type DrawingGroup =
+  | 'lines'
+  | 'channels'
+  | 'pitchforks'
+  | 'fibonacci'
+  | 'shapes'
+  | 'annotations'
+  | 'positions';
 
 export interface DrawingToolMeta {
   id: DrawingType;
@@ -10,12 +17,18 @@ export interface DrawingToolMeta {
   points: 1 | 2 | 3;
   /** Shown in the tool menu, e.g. "Alt + T". */
   shortcut?: string;
+  /** Freehand tools collect points while the mouse is held down. */
+  freehand?: boolean;
 }
 
 export const DRAWING_GROUP_LABELS: Record<DrawingGroup, string> = {
   lines: 'Lines',
   channels: 'Channels',
   pitchforks: 'Pitchforks',
+  fibonacci: 'Fibonacci',
+  shapes: 'Shapes',
+  annotations: 'Annotations',
+  positions: 'Positions',
 };
 
 export const DRAWING_TOOLS: DrawingToolMeta[] = [
@@ -43,6 +56,20 @@ export const DRAWING_TOOLS: DrawingToolMeta[] = [
     points: 3,
   },
   { id: 'insidePitchfork', label: 'Inside pitchfork', group: 'pitchforks', points: 3 },
+
+  { id: 'fibRetracement', label: 'Fib retracement', group: 'fibonacci', points: 2 },
+  { id: 'fibExtension', label: 'Fib extension', group: 'fibonacci', points: 2 },
+
+  { id: 'rectangle', label: 'Rectangle', group: 'shapes', points: 2 },
+  { id: 'ellipse', label: 'Ellipse', group: 'shapes', points: 2 },
+  { id: 'brush', label: 'Brush', group: 'shapes', points: 2, freehand: true },
+  { id: 'highlighter', label: 'Highlighter', group: 'shapes', points: 2, freehand: true },
+
+  { id: 'text', label: 'Text', group: 'annotations', points: 1 },
+  { id: 'callout', label: 'Callout', group: 'annotations', points: 1 },
+
+  { id: 'longPosition', label: 'Long position', group: 'positions', points: 3 },
+  { id: 'shortPosition', label: 'Short position', group: 'positions', points: 3 },
 ];
 
 const META_BY_ID = new Map<DrawingType, DrawingToolMeta>(
@@ -64,6 +91,7 @@ export function isDrawingType(tool: string): tool is DrawingType {
 /** Point-count summary used by the on-chart hint, e.g. "Click point 2 of 3". */
 export function getDraftHint(type: DrawingType, placed: number): string {
   const meta = getDrawingToolMeta(type);
+  if (meta.freehand) return `${meta.label}: Click and drag to draw`;
   const next = Math.min(placed + 1, meta.points);
   return `${meta.label}: Click point ${next} of ${meta.points}`;
 }

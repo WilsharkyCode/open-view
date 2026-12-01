@@ -34,7 +34,17 @@ export type DrawingTool =
   | 'pitchfork'
   | 'schiffPitchfork'
   | 'modifiedSchiffPitchfork'
-  | 'insidePitchfork';
+  | 'insidePitchfork'
+  | 'fibRetracement'
+  | 'fibExtension'
+  | 'brush'
+  | 'highlighter'
+  | 'rectangle'
+  | 'ellipse'
+  | 'text'
+  | 'callout'
+  | 'longPosition'
+  | 'shortPosition';
 
 /** Every tool that produces a persisted drawing (i.e. everything but the cursor and ruler). */
 export type DrawingType = Exclude<DrawingTool, 'cursor' | 'ruler'>;
@@ -54,6 +64,32 @@ export interface WatchlistItem {
   category?: string;
   /** Search-modal category tab. */
   group?: SymbolCategory;
+}
+
+export interface NamedWatchlist {
+  id: string;
+  name: string;
+  items: WatchlistItem[];
+}
+
+export interface PriceAlert {
+  id: string;
+  symbol: string;
+  price: number;
+  direction: 'above' | 'below';
+  createdAt: number;
+  triggeredAt?: number;
+}
+
+export interface PaperPosition {
+  id: string;
+  symbol: string;
+  side: 'long' | 'short';
+  quantity: number;
+  entry: number;
+  stop: number | null;
+  target: number | null;
+  openedAt: number;
 }
 
 export interface CandleData {
@@ -79,8 +115,12 @@ export interface Drawing {
   lineWidth: number;
   /** Dash pattern used when rendering the drawing. */
   lineStyle?: 'solid' | 'dashed' | 'dotted';
-  /** Locked drawings cannot be selected or dragged. */
+  /** Locked drawings cannot be dragged or edited. */
   locked?: boolean;
+  /** Hidden via the object tree (does not delete the drawing). */
+  hidden?: boolean;
+  /** Label content for text/callout tools. */
+  text?: string;
 }
 
 export interface RulerMeasurement {
@@ -208,6 +248,58 @@ export interface MarketNewsAndCalendar {
   news: NewsItem[];
   earnings: EarningsEvent[];
   nextEarningsDate: number | null;
+}
+
+export type EconomicImpact = 'high' | 'medium' | 'low' | 'holiday';
+
+/** A single timestamped macro calendar entry (JOLTS, ISM, FOMC, CPI, ...). */
+export interface EconomicEvent {
+  id: string;
+  title: string;
+  /** Country / currency code as published by the calendar, e.g. `USD`, `EUR`, `ALL`. */
+  country: string;
+  impact: EconomicImpact;
+  /** Unix seconds of the scheduled release. */
+  time: number;
+  forecast: string | null;
+  previous: string | null;
+  actual: string | null;
+}
+
+/** One quarterly earnings report — already reported or still upcoming. */
+export interface EarningsReport {
+  id: string;
+  symbol: string;
+  /** Fiscal quarter label, e.g. `Q3 2026`. */
+  quarter: string;
+  /** Unix seconds of the report date (expected date when `upcoming`). */
+  reportDate: number;
+  /** Unix seconds of the fiscal period end, when known. */
+  periodEnd: number | null;
+  epsEstimate: number | null;
+  epsActual: number | null;
+  epsSurprisePercent: number | null;
+  revenueEstimate: number | null;
+  revenueActual: number | null;
+  revenueSurprisePercent: number | null;
+  /** True while the report is still ahead of us (estimates only). */
+  upcoming: boolean;
+}
+
+/** Calendar payload powering the events panel and the chart event markers. */
+export interface MarketEventsResponse {
+  symbol: string;
+  assetType: AssetType;
+  source: 'live' | 'simulated';
+  /** Per-section provenance so a live calendar + simulated earnings reads right. */
+  economicSource: 'live' | 'simulated';
+  earningsSource: 'live' | 'simulated';
+  /** Unix seconds when the payload was assembled. */
+  generatedAt: number;
+  /** Relevant macro entries, sorted ascending by release time. */
+  economic: EconomicEvent[];
+  /** Reported and upcoming earnings (stocks only; empty for crypto/forex). */
+  earnings: EarningsReport[];
 }
 
 export interface OrderBookLevel {

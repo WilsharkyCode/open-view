@@ -53,6 +53,23 @@ pitchfork.
   30-day average, key stats, performance, seasonals and technicals
 - The whole sidebar (watchlist + details) is horizontally resizable
 
+### Events & calendar
+
+- Timestamped economic releases drawn straight on the chart: a dashed line and
+  a flag at every release time (JOLTS + ISM at the same minute share one flag),
+  coloured by impact (red = high, amber = medium)
+- Click a flag for the TradingView-style event card with **Actual / Forecast /
+  Prior**, or the **Earnings & Revenue** card for a stock's earnings call
+- Upcoming and recently released events grouped by day in the calendar modal,
+  with local-time stamps, countdowns and a **High only / Medium + / All**
+  impact filter
+- Stocks get earnings calls (next report date, EPS and revenue estimates, last
+  reported quarter with surprises) plus US economic events; crypto gets
+  economic events only — USD medium/high releases plus high-impact decisions
+  elsewhere
+- Event markers can be hidden from the calendar modal; the toolbar calendar
+  button shows how many notable events land in the next seven days
+
 ### Catalog, search & appearance
 
 - Asset categories: stocks, funds, futures, forex, crypto, indices, bonds and
@@ -98,13 +115,55 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 ## Data sources
 
 Live candles and metadata come from Binance (crypto) and Yahoo Finance (stocks,
-ETFs, forex, futures and indices) through local Next.js API routes. When a
-provider is rate-limited or unavailable, the app falls back to deterministic
-simulated data so the UI remains usable. Pre/post-market prices on daily charts
-come from a small intraday quote slice fetched alongside the daily bars.
+ETFs, forex, futures and indices) through local Next.js API routes. Economic
+calendar entries come from the public Forex Factory JSON feed (current and next
+week); earnings dates and estimates come from Yahoo Finance. When a provider is
+rate-limited or unavailable, the app falls back to deterministic simulated data
+so the UI remains usable — event payloads carry a per-section `live` /
+`simulated` flag so the calendar can label a fallback. Pre/post-market prices on
+daily charts come from a small intraday quote slice fetched alongside the daily
+bars.
 
 Watchlist quotes, drawings, indicator toggles, sidebar sizes and appearance
 settings are persisted in `localStorage`.
+
+## Docker
+
+The production image uses Next.js standalone output and runs as a non-root user
+on port 3000. Docker Engine / Docker Desktop must be running.
+
+### Run with Docker Compose (recommended)
+
+```bash
+docker compose up --build
+```
+
+Then open [http://localhost:3000](http://localhost:3000). To stop it:
+
+```bash
+docker compose down
+```
+
+Follow logs with `docker compose logs -f`. After changing app code, rebuild with
+`docker compose up --build` again.
+
+### Run with plain Docker
+
+```bash
+docker build -t openview .
+docker run --rm -p 3000:3000 openview
+```
+
+To use a different host port, for example 8080:
+
+```bash
+docker run --rm -p 8080:8080 -e PORT=8080 openview
+```
+
+Stop a running container with `docker ps`, then `docker stop <container-id>`.
+
+> Note: `next dev` also uses port 3000. Stop the dev server before starting the
+> container, or map a different host port as shown above.
 
 ## Project layout
 

@@ -8,6 +8,7 @@ import {
   CrosshairMode,
   HistogramSeries,
   IChartApi,
+  IPriceLine,
   ISeriesApi,
   LineSeries,
   LineStyle,
@@ -21,14 +22,20 @@ import {
   ChartPoint,
   ChartStyle,
   Drawing,
+  DrawingType,
   DrawingTool,
+  EconomicEvent,
+  EarningsReport,
   ExtendedPoint,
+  PaperPosition,
+  PriceAlert,
   RulerMeasurement,
   Timeframe,
 } from '@/types/trading';
 import {
   computeBollingerBands,
   computeEMA,
+  computeRSI,
   computeSMA,
   drawAnchorHandle,
   getDrawingGeometry,
@@ -38,11 +45,13 @@ import {
 } from '@/lib/chartDrawing';
 import {
   getDraftHint,
+  getDrawingToolMeta,
   getRequiredPoints,
   isDrawingType,
 } from '@/lib/drawingTools';
 import { formatPrice } from '@/lib/symbols';
 import { ThemeMode } from '@/lib/settings';
+import ChartEventsLayer from '@/components/ChartEventsLayer';
 
 function getChartPalette(theme: ThemeMode) {
   if (theme === 'cyberdeck') {
@@ -133,6 +142,7 @@ interface TradingChartProps {
   showSMA20: boolean;
   showEMA50: boolean;
   showBB: boolean;
+  showRSI: boolean;
   preMarketPrice: number | null;
   postMarketPrice: number | null;
   marketState: string | null;
@@ -143,6 +153,17 @@ interface TradingChartProps {
   onUpdateDrawing: (drawing: Drawing) => void;
   onToolComplete: () => void;
   onSelectionPosition: (pos: { x: number; y: number } | null) => void;
+  magnetEnabled: boolean;
+  drawingsVisible: boolean;
+  alerts?: PriceAlert[];
+  positions?: PaperPosition[];
+  /** Timestamped macro releases drawn as chart markers. */
+  economicEvents?: EconomicEvent[];
+  /** Reported/upcoming earnings markers (stocks only). */
+  earningsEvents?: EarningsReport[];
+  onOpenCalendar?: () => void;
+  onCreateAlert?: (price: number) => void;
+  onQuickOrder?: (side: 'long' | 'short', price: number) => void;
 }
 
 export default function TradingChart({
@@ -163,6 +184,7 @@ export default function TradingChart({
   showSMA20,
   showEMA50,
   showBB,
+  showRSI,
   preMarketPrice,
   postMarketPrice,
   marketState,
@@ -173,11 +195,21 @@ export default function TradingChart({
   onUpdateDrawing,
   onToolComplete,
   onSelectionPosition,
+  magnetEnabled,
+  drawingsVisible,
+  alerts = [],
+  positions = [],
+  economicEvents = [],
+  earningsEvents = [],
+  onOpenCalendar,
+  onCreateAlert,
+  onQuickOrder,
 }: TradingChartProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const chartContainerRef = useRef<HTMLDivElement | null>(null);
   const overlayWrapRef = useRef<HTMLDivElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [chartApi, setChartApi] = useState<IChartApi | null>(null);
 
   const chartRef = useRef<IChartApi | null>(null);
   const mainSeriesRef = useRef<ISeriesApi<SeriesType> | null>(null);
@@ -187,6 +219,7 @@ export default function TradingChart({
   const bbUpperRef = useRef<ISeriesApi<'Line'> | null>(null);
   const bbMiddleRef = useRef<ISeriesApi<'Line'> | null>(null);
   const bbLowerRef = useRef<ISeriesApi<'Line'> | null>(null);
+  const rsiSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   // Band interior is filled on the overlay canvas since lightweight-charts has
   // no "fill between two series" type.
   const bbFillRef = useRef<{
@@ -194,6 +227,12 @@ export default function TradingChart({
     lower: { time: number; value: number }[];
   } | null>(null);
   const extendedSeriesRefs = useRef<ISeriesApi<'Line'>[]>([]);
+  const dynamicPriceLinesRef = useRef<IPriceLine[]>([]);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    price: number;
+  } | null>(null);
 
   // Latest history-paging props, read from the visible-range callback
   const historyCallbackRef = useRef(onLoadMoreHistory);
@@ -222,10 +261,18 @@ export default function TradingChart({
     points: ChartPoint[];
   } | null>(null);
   const hoverPointRef = useRef<ChartPoint | null>(null);
+  const freehandRef = useRef<{
+    tool: DrawingTool;
+    points: ChartPoint[];
+  } | null>(null);
   const pinnedRulerRef = useRef<RulerMeasurement | null>(null);
   const mouseDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const lastFitDataRef = useRef<CandleData[] | null>(null);
   const dragSessionRef = useRef<DrawingDragSession | null>(null);
+  const rsiByTimeRef = useRef<Map<number, number>>(new Map());
+  const [hoveredRsi, setHoveredRsi] = useState<number | null>(null);
+  const [latestRsi, setLatestRsi] = useState<number | null>(null);
+  const [rsiOverlay, setRsiOverlay] = useState<{ top: number; y70: number; y30: number } | null>(null);
 
   const [draft, setDraft] = useState<{
     tool: DrawingTool;
@@ -251,6 +298,8 @@ export default function TradingChart({
     candles,
     timeframe,
     symbol,
+    magnetEnabled,
+    drawingsVisible,
   });
   useEffect(() => {
     stateRef.current = {
@@ -261,8 +310,10 @@ export default function TradingChart({
       candles,
       timeframe,
       symbol,
+      magnetEnabled,
+      drawingsVisible,
     };
-  }, [drawings, selectedDrawingId, activeTool, drawColor, candles, timeframe, symbol]);
+  }, [drawings, selectedDrawingId, activeTool, drawColor, candles, timeframe, symbol, magnetEnabled, drawingsVisible]);
 
   const redrawOverlay = useCallback(() => {
     const canvas = overlayCanvasRef.current;
@@ -347,7 +398,29 @@ export default function TradingChart({
     });
 
     for (const d of currentDrawings) {
+      if (d.hidden || !stateRef.current.drawingsVisible) continue;
       renderDrawing(ctx, d, renderOpts({ selected: d.id === selId }));
+    }
+
+    // Freehand stroke preview
+    const stroke = freehandRef.current;
+    if (stroke && stroke.points.length > 1) {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = stroke.tool === 'highlighter' ? 0.35 : 1;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      stroke.points.forEach((point, index) => {
+        const x = logicalToX(point.logical);
+        const y = priceToY(point.price);
+        if (x === null || y === null) return;
+        if (index === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      ctx.restore();
     }
 
     // Live preview while a multi-point drawing is being placed
@@ -496,6 +569,7 @@ export default function TradingChart({
     chartRef.current = chart;
     // A fresh chart instance needs its data laid out again.
     lastFitDataRef.current = null;
+    const chartReadyFrame = requestAnimationFrame(() => setChartApi(chart));
 
     let redrawFrame = 0;
     const scheduleOverlayRedraw = () => {
@@ -523,11 +597,13 @@ export default function TradingChart({
       const currentCandles = stateRef.current.candles;
       if (!param.time || currentCandles.length === 0) {
         setHoveredBar(null);
+        setHoveredRsi(null);
         return;
       }
       const t = Number(param.time);
       const found = currentCandles.find((c) => c.time === t);
       setHoveredBar(found ?? null);
+      setHoveredRsi(rsiByTimeRef.current.get(t) ?? null);
     });
 
     const resizeObserver = new ResizeObserver((entries) => {
@@ -549,9 +625,11 @@ export default function TradingChart({
       resizeObserver.disconnect();
       document.removeEventListener('mousemove', scheduleOverlayRedraw);
       if (redrawFrame) cancelAnimationFrame(redrawFrame);
+      cancelAnimationFrame(chartReadyFrame);
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleVisibleRange);
       chart.remove();
       chartRef.current = null;
+      setChartApi(null);
       mainSeriesRef.current = null;
       volumeSeriesRef.current = null;
       smaSeriesRef.current = null;
@@ -559,6 +637,7 @@ export default function TradingChart({
       bbUpperRef.current = null;
       bbMiddleRef.current = null;
       bbLowerRef.current = null;
+      rsiSeriesRef.current = null;
       for (const series of extendedSeriesRefs.current) chart.removeSeries(series);
       extendedSeriesRefs.current = [];
     };
@@ -608,6 +687,10 @@ export default function TradingChart({
     if (bbLowerRef.current) {
       chart.removeSeries(bbLowerRef.current);
       bbLowerRef.current = null;
+    }
+    if (rsiSeriesRef.current) {
+      chart.removeSeries(rsiSeriesRef.current);
+      rsiSeriesRef.current = null;
     }
     for (const series of extendedSeriesRefs.current) chart.removeSeries(series);
     extendedSeriesRefs.current = [];
@@ -762,6 +845,86 @@ export default function TradingChart({
       bbFillRef.current = null;
     }
 
+    // RSI (14) in sub-pane
+    if (showRSI && candles.length > 14) {
+      const rsiSeries = chart.addSeries(
+        LineSeries,
+        {
+          color: '#f0b90b',
+          lineWidth: 2,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          autoscaleInfoProvider: () => ({
+            priceRange: { minValue: 0, maxValue: 100 },
+          }),
+        },
+        1
+      );
+      rsiSeries.priceScale().applyOptions({
+        scaleMargins: { top: 0.12, bottom: 0.12 },
+        ticksVisible: false,
+        borderVisible: false,
+        visible: false,
+      });
+      const rsiValues = computeRSI(candles, 14);
+      const rsiMap = new Map<number, number>();
+      for (const p of rsiValues) rsiMap.set(p.time, p.value);
+      rsiByTimeRef.current = rsiMap;
+      const lastVal = rsiValues.length > 0 ? rsiValues[rsiValues.length - 1].value : null;
+
+      rsiSeries.setData(
+        rsiValues.map((p) => ({
+          time: p.time as UTCTimestamp,
+          value: p.value,
+        }))
+      );
+      rsiSeries.createPriceLine({
+        price: 70,
+        color: 'rgba(209, 212, 220, 0.45)',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: false,
+        title: '',
+      });
+      rsiSeries.createPriceLine({
+        price: 30,
+        color: 'rgba(209, 212, 220, 0.45)',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: false,
+        title: '',
+      });
+      const panes = chart.panes();
+      if (panes.length >= 2) {
+        panes[0].setStretchFactor(0.75);
+        panes[1].setStretchFactor(0.25);
+      }
+      rsiSeriesRef.current = rsiSeries;
+
+      requestAnimationFrame(() => {
+        setLatestRsi(lastVal);
+        const wrapEl = wrapperRef.current;
+        const paneEl = chart.panes()[1]?.getHTMLElement();
+        const y70 = rsiSeries.priceToCoordinate(70);
+        const y30 = rsiSeries.priceToCoordinate(30);
+        if (wrapEl && paneEl && y70 !== null && y30 !== null) {
+          const wrapRect = wrapEl.getBoundingClientRect();
+          const paneRect = paneEl.getBoundingClientRect();
+          setRsiOverlay({
+            top: paneRect.top - wrapRect.top,
+            y70,
+            y30,
+          });
+        }
+      });
+    } else {
+      rsiByTimeRef.current = new Map();
+      requestAnimationFrame(() => {
+        setLatestRsi(null);
+        setRsiOverlay(null);
+      });
+    }
+
     // Extended-hours line series: amber pre-market, purple after hours. Each
     // contiguous session run gets its own series so the line stops at the
     // overnight break instead of drawing a diagonal across the chart.
@@ -810,7 +973,7 @@ export default function TradingChart({
       timeframe,
     };
     requestAnimationFrame(redrawOverlay);
-  }, [candles, extendedLine, chartStyle, showVolume, showSMA20, showEMA50, showBB, preMarketPrice, postMarketPrice, marketState, symbol, timeframe, theme, fontStack, redrawOverlay]);
+  }, [candles, extendedLine, chartStyle, showVolume, showSMA20, showEMA50, showBB, showRSI, preMarketPrice, postMarketPrice, marketState, symbol, timeframe, theme, fontStack, redrawOverlay]);
 
   // Apply real-time tick updates smoothly without resetting zoom/pan
   useEffect(() => {
@@ -922,12 +1085,35 @@ export default function TradingChart({
     const price = series.coordinateToPrice(y);
     if (logical === null || price === null || !Number.isFinite(price)) return null;
 
-    const idx = Math.round(logical);
-    const bar = stateRef.current.candles[idx];
+    let snappedLogical = Number(logical);
+    let snappedPrice = Number(price);
+    if (stateRef.current.magnetEnabled) {
+      const idx = Math.round(logical);
+      const bar = stateRef.current.candles[idx];
+      if (bar && Math.abs(idx - logical) <= 2) {
+        const candidates = [bar.high, bar.low, bar.open, bar.close];
+        let best = candidates[0];
+        let bestDist = Infinity;
+        for (const candidate of candidates) {
+          const cy = series.priceToCoordinate(candidate);
+          if (cy === null) continue;
+          const dist = Math.abs(cy - y);
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = candidate;
+          }
+        }
+        if (bestDist <= 10) {
+          snappedPrice = best;
+          snappedLogical = idx;
+        }
+      }
+    }
+
     return {
-      logical: Number(logical),
-      price: Number(price),
-      time: bar?.time,
+      logical: snappedLogical,
+      price: snappedPrice,
+      time: stateRef.current.candles[Math.round(snappedLogical)]?.time,
     };
   }, []);
 
@@ -948,6 +1134,13 @@ export default function TradingChart({
     if (e.button !== 0) return;
     const pt = eventToChartPoint(e);
     if (!pt) return;
+
+    if (isDrawingType(activeTool) && getDrawingToolMeta(activeTool).freehand) {
+      freehandRef.current = { tool: activeTool, points: [pt] };
+      hoverPointRef.current = null;
+      redrawOverlay();
+      return;
+    }
 
     if (activeTool === 'ruler') {
       const current = draftRef.current;
@@ -1010,6 +1203,12 @@ export default function TradingChart({
   const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
 
+    if (freehandRef.current) {
+      freehandRef.current = null;
+      redrawOverlay();
+      return;
+    }
+
     if (draftRef.current) {
       cancelDraft();
       return;
@@ -1028,11 +1227,104 @@ export default function TradingChart({
 
     if (activeTool !== 'cursor') {
       onToolComplete();
+      return;
+    }
+
+    const rect = wrapperRef.current?.getBoundingClientRect();
+    const series = mainSeriesRef.current;
+    if (rect && series && (onCreateAlert || onQuickOrder)) {
+      const y = e.clientY - rect.top;
+      const x = e.clientX - rect.left;
+      const price = series.coordinateToPrice(y);
+      if (price !== null && Number.isFinite(price)) {
+        setContextMenu({
+          x: Math.min(x, Math.max(8, rect.width - 196)),
+          y: Math.min(y, Math.max(8, rect.height - 130)),
+          price,
+        });
+      }
     }
   };
 
+  useEffect(() => {
+    const series = mainSeriesRef.current;
+    if (!series) return;
+
+    for (const line of dynamicPriceLinesRef.current) {
+      try {
+        series.removePriceLine(line);
+      } catch {
+        // series may have been replaced
+      }
+    }
+    dynamicPriceLinesRef.current = [];
+
+    for (const alert of alerts) {
+      const triggered = Boolean(alert.triggeredAt);
+      const line = series.createPriceLine({
+        price: alert.price,
+        color: triggered ? '#787b86' : '#f59e0b',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: triggered ? 'Alert ✓' : `Alert ${alert.direction === 'above' ? '▲' : '▼'}`,
+      });
+      dynamicPriceLinesRef.current.push(line);
+    }
+
+    for (const pos of positions) {
+      const isLong = pos.side === 'long';
+      dynamicPriceLinesRef.current.push(
+        series.createPriceLine({
+          price: pos.entry,
+          color: '#2962ff',
+          lineWidth: 1,
+          lineStyle: LineStyle.Solid,
+          axisLabelVisible: true,
+          title: `${isLong ? 'LONG' : 'SHORT'} ${pos.quantity}`,
+        })
+      );
+      if (pos.stop !== null) {
+        dynamicPriceLinesRef.current.push(
+          series.createPriceLine({
+            price: pos.stop,
+            color: '#f23645',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: 'SL',
+          })
+        );
+      }
+      if (pos.target !== null) {
+        dynamicPriceLinesRef.current.push(
+          series.createPriceLine({
+            price: pos.target,
+            color: '#089981',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: 'TP',
+          })
+        );
+      }
+    }
+
+    return () => {
+      for (const line of dynamicPriceLinesRef.current) {
+        try {
+          series.removePriceLine(line);
+        } catch {
+          // ignore
+        }
+      }
+      dynamicPriceLinesRef.current = [];
+    };
+  }, [alerts, positions, candles, chartStyle]);
+
   // In cursor mode, allow clicking a drawing to select it (without interfering with pan/zoom)
   const handleWrapperMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (contextMenu) setContextMenu(null);
     if (activeTool !== 'cursor' || e.button !== 0) return;
     mouseDownPosRef.current = { x: e.clientX, y: e.clientY };
   };
@@ -1050,10 +1342,13 @@ export default function TradingChart({
     if (!canvas || !opts) return;
 
     const rect = canvas.getBoundingClientRect();
+    const selectable = stateRef.current.drawingsVisible
+      ? drawings.filter((d) => !d.hidden)
+      : [];
     const hitId = hitTestDrawing(
       e.clientX - rect.left,
       e.clientY - rect.top,
-      drawings,
+      selectable,
       opts
     );
     onSelectDrawing(hitId);
@@ -1109,7 +1404,10 @@ export default function TradingChart({
       if (px < 0 || py < 0 || px > rect.width || py > rect.height) return;
 
       const anchor = findAnchor(px, py);
-      const bodyId = anchor ? null : hitTestDrawing(px, py, stateRef.current.drawings, opts);
+      const selectable = stateRef.current.drawingsVisible
+        ? stateRef.current.drawings.filter((d) => !d.hidden)
+        : [];
+      const bodyId = anchor ? null : hitTestDrawing(px, py, selectable, opts);
       if (!anchor && !bodyId) return; // empty space: let the chart pan/zoom
 
       // Consume the event so lightweight-charts does not start a pan
@@ -1189,6 +1487,45 @@ export default function TradingChart({
     };
   }, [getRenderOpts, clientToChartPoint, onSelectDrawing, onUpdateDrawing, redrawOverlay]);
 
+  // Freehand tools (brush / highlighter) collect a polyline while dragging.
+  useEffect(() => {
+    const onMove = (event: MouseEvent) => {
+      const stroke = freehandRef.current;
+      if (!stroke) return;
+      const point = clientToChartPoint(event.clientX, event.clientY);
+      if (!point) return;
+      const last = stroke.points[stroke.points.length - 1];
+      if (last && Math.abs(last.logical - point.logical) < 0.05 && Math.abs(last.price - point.price) < 0.000001) {
+        return;
+      }
+      stroke.points.push(point);
+      if (stroke.points.length > 400) stroke.points.shift();
+      redrawOverlay();
+    };
+    const onUp = () => {
+      const stroke = freehandRef.current;
+      if (!stroke) return;
+      freehandRef.current = null;
+      if (stroke.points.length >= 2) {
+        onAddDrawing({
+          id: `${stroke.tool}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          type: stroke.tool as DrawingType,
+          points: stroke.points,
+          color: drawColor,
+          lineWidth: 2,
+        });
+        onToolComplete();
+      }
+      redrawOverlay();
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [clientToChartPoint, drawColor, onAddDrawing, onToolComplete, redrawOverlay]);
+
   const latestBar = liveCandle ?? candles[candles.length - 1] ?? null;
   const displayBar = hoveredBar ?? latestBar;
   const isBarUp = displayBar ? displayBar.close >= displayBar.open : true;
@@ -1265,8 +1602,89 @@ export default function TradingChart({
         </div>
       )}
 
+      {/* Chart Context Menu */}
+      {contextMenu && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          className="absolute z-30 w-48 overflow-hidden rounded-md border border-[#2a2e39] bg-[#1e222d] py-1 text-xs text-[#d1d4dc] shadow-xl"
+        >
+          <div className="border-b border-[#2a2e39] px-3 py-1 font-mono text-[10px] text-[#787b86]">
+            {symbol} @ {formatPrice(contextMenu.price)}
+          </div>
+          {onCreateAlert && (
+            <button
+              type="button"
+              onClick={() => {
+                onCreateAlert(contextMenu.price);
+                setContextMenu(null);
+              }}
+              className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-[#2a2e39] hover:text-white"
+            >
+              <span>Add alert at {formatPrice(contextMenu.price)}</span>
+            </button>
+          )}
+          {onQuickOrder && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onQuickOrder('long', contextMenu.price);
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center justify-between px-3 py-1.5 text-left text-[#089981] hover:bg-[#2a2e39]"
+              >
+                <span>Paper Buy @ {formatPrice(contextMenu.price)}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onQuickOrder('short', contextMenu.price);
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center justify-between px-3 py-1.5 text-left text-[#f23645] hover:bg-[#2a2e39]"
+              >
+                <span>Paper Sell @ {formatPrice(contextMenu.price)}</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
       {/* Lightweight Charts Container */}
       <div ref={chartContainerRef} className="w-full h-full" />
+
+      {/* Timestamped economic / earnings markers with their event cards */}
+      <ChartEventsLayer
+        chart={chartApi}
+        candles={candles}
+        liveCandle={liveCandle}
+        economic={economicEvents}
+        earnings={earningsEvents}
+        symbol={symbol}
+        onOpenCalendar={onOpenCalendar}
+      />
+
+      {/* RSI(14) readout & 70/30 threshold labels */}
+      {showRSI && rsiOverlay && (hoveredRsi ?? latestRsi) !== null && (
+        <div className="pointer-events-none absolute inset-x-0 z-20" style={{ top: rsiOverlay.top }}>
+          <div className="px-3 pt-1.5 font-mono text-xs font-medium text-[#f0b90b]">
+            RSI(14): {(hoveredRsi ?? latestRsi)!.toFixed(2)}
+          </div>
+          <div
+            className="absolute right-2 -translate-y-1/2 font-mono text-[11px] text-[#9598a1]"
+            style={{ top: rsiOverlay.y70 }}
+          >
+            70.0
+          </div>
+          <div
+            className="absolute right-2 -translate-y-1/2 font-mono text-[11px] text-[#9598a1]"
+            style={{ top: rsiOverlay.y30 }}
+          >
+            30.0
+          </div>
+        </div>
+      )}
 
       {/* Synchronized Canvas Overlay for Drawings & Ruler (sized to the pane, axes stay draggable) */}
       <div

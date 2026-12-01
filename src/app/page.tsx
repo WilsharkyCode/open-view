@@ -4,11 +4,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import TopToolbar from '@/components/TopToolbar';
 import DrawingToolbar from '@/components/DrawingToolbar';
 import DrawingSettingsBar from '@/components/DrawingSettingsBar';
+import DrawingLayersPanel from '@/components/DrawingLayersPanel';
 import TradingChart from '@/components/TradingChart';
 import WatchlistPanel from '@/components/WatchlistPanel';
 import MarketDetailsPanel from '@/components/MarketDetailsPanel';
 import SettingsModal from '@/components/SettingsModal';
 import SymbolSearchModal from '@/components/SymbolSearchModal';
+import TradingBottomDrawer from '@/components/TradingBottomDrawer';
+import EventsCalendarModal from '@/components/EventsCalendarModal';
 import {
   DEFAULT_SETTINGS,
   SETTINGS_STORAGE_KEY,
@@ -26,11 +29,16 @@ import {
   MarketResponse,
   MarketSessionInfo,
   MarketStats,
+  MarketEventsResponse,
+  NamedWatchlist,
+  PaperPosition,
+  PriceAlert,
   Timeframe,
   WatchlistItem,
 } from '@/types/trading';
-import { DEFAULT_WATCHLIST, formatCryptoSymbolForBinance } from '@/lib/symbols';
-
+import { DEFAULT_WATCHLIST, formatCryptoSymbolForBinance, formatPrice } from '@/lib/symbols';
+import { shouldTriggerAlert } from '@/lib/tradingHelpers';
+import { filterEconomicEvents } from '@/lib/eventCalendar';
 const BINANCE_WS_INTERVAL: Record<Timeframe, string> = {
   '1m': '1m',
   '5m': '5m',
@@ -42,12 +50,18 @@ const BINANCE_WS_INTERVAL: Record<Timeframe, string> = {
 };
 
 const WATCHLIST_STORAGE_KEY = 'openview_watchlist_v1';
+const NAMED_WATCHLISTS_KEY = 'openview_watchlists_v1';
+const ACTIVE_WATCHLIST_KEY = 'openview_active_watchlist_v1';
 const WATCHLIST_DEFAULTS_V2_KEY = 'openview_watchlist_defaults_v2';
 const WATCHLIST_META_V3_KEY = 'openview_watchlist_meta_v3';
 const WATCHLIST_DEFAULTS_V4_KEY = 'openview_watchlist_defaults_v4';
 const WATCHLIST_META_V5_KEY = 'openview_watchlist_meta_v5';
 const WATCHLIST_META_V6_KEY = 'openview_watchlist_meta_v6';
 const DRAWINGS_STORAGE_KEY = 'openview_drawings_v1';
+const DRAWING_PREFS_KEY = 'openview_drawing_prefs_v1';
+const ALERTS_STORAGE_KEY = 'openview_alerts_v1';
+const PAPER_POSITIONS_KEY = 'openview_paper_positions_v1';
+const EVENT_MARKERS_KEY = 'openview_event_markers_v1';
 const SIDEBAR_WIDTH_KEY = 'openview_sidebar_width_v1';
 const SIDEBAR_WIDTH_V2_KEY = 'openview_sidebar_width_v2';
 const INDICATORS_STORAGE_KEY = 'openview_indicators_v1';
@@ -77,6 +91,9 @@ function readStored(key: string, legacyKey: string): string | null {
 
 export default function HomePage() {
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>(DEFAULT_WATCHLIST);
+  const [watchlists, setWatchlists] = useState<NamedWatchlist[]>([]);
+  const [activeWatchlistId, setActiveWatchlistId] = useState('default');
+  const skipWatchlistSyncRef = useRef(false);
   const [watchlistLoaded, setWatchlistLoaded] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
   const sidebarRestoredRef = useRef(false);
@@ -90,6 +107,7 @@ export default function HomePage() {
   const [showSMA20, setShowSMA20] = useState(false);
   const [showEMA50, setShowEMA50] = useState(false);
   const [showBB, setShowBB] = useState(false);
+  const [showRSI, setShowRSI] = useState(false);
   const indicatorsRestoredRef = useRef(false);
 
   const [activeTool, setActiveTool] = useState<DrawingTool>('cursor');
@@ -98,6 +116,17 @@ export default function HomePage() {
   const [drawingsMap, setDrawingsMap] = useState<Record<string, Drawing[]>>({});
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
   const [drawingBarPos, setDrawingBarPos] = useState<{ x: number; y: number } | null>(null);
+  const [magnetEnabled, setMagnetEnabled] = useState(false);
+  const [drawingsVisible, setDrawingsVisible] = useState(true);
+  const [shareDrawingsAcrossTimeframes, setShareDrawingsAcrossTimeframes] = useState(false);
+  const [layersOpen, setLayersOpen] = useState(false);
+  const drawingHistoryRef = useRef<{
+    past: Record<string, Drawing[]>[];
+    future: Record<string, Drawing[]>[];
+  }>({ past: [], future: [] });
+  const undoActionRef = useRef<() => void>(() => {});
+  const redoActionRef = useRef<() => void>(() => {});
+  const deleteSelectedRef = useRef<() => void>(() => {});
 
   const [candles, setCandles] = useState<CandleData[]>([]);
   const [extendedLine, setExtendedLine] = useState<ExtendedPoint[]>([]);
@@ -120,8 +149,20 @@ export default function HomePage() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const settingsRestoredRef = useRef(false);
+  const [alerts, setAlerts] = useState<PriceAlert[]>([]);
+  const [positions, setPositions] = useState<PaperPosition[]>([]);
+  const [alertToast, setAlertToast] = useState<string | null>(null);
+  const tradingRestoredRef = useRef(false);
 
-  const drawingKey = `${activeSymbol}:${timeframe}`;
+  // Timestamped economic/earnings events for the active symbol
+  const [eventsData, setEventsData] = useState<MarketEventsResponse | null>(null);
+  const [eventsLoading, setEventsLoading] = useState(false);
+  const [eventsError, setEventsError] = useState<string | null>(null);
+  const [eventsOpen, setEventsOpen] = useState(false);
+  const [showEventMarkers, setShowEventMarkers] = useState(true);
+  const eventsRequestRef = useRef(0);
+
+  const drawingKey = shareDrawingsAcrossTimeframes ? activeSymbol : `${activeSymbol}:${timeframe}`;
   const currentDrawings = drawingsMap[drawingKey] ?? [];
   const selectedDrawing =
     currentDrawings.find((d) => d.id === selectedDrawingId) ?? null;
@@ -199,6 +240,30 @@ export default function HomePage() {
         } catch {
           // ignore
         }
+        // Named watchlists (newer builds); migrate the legacy single list once.
+        try {
+          const rawLists = localStorage.getItem(NAMED_WATCHLISTS_KEY);
+          if (rawLists) {
+            const parsedLists = JSON.parse(rawLists) as NamedWatchlist[];
+            if (
+              Array.isArray(parsedLists) &&
+              parsedLists.length > 0 &&
+              parsedLists.every((list) => typeof list.id === 'string' && Array.isArray(list.items))
+            ) {
+              setWatchlists(parsedLists);
+              const savedActive = localStorage.getItem(ACTIVE_WATCHLIST_KEY);
+              if (savedActive && parsedLists.some((list) => list.id === savedActive)) {
+                setActiveWatchlistId(savedActive);
+                const activeItems = parsedLists.find((list) => list.id === savedActive)?.items;
+                if (activeItems && activeItems.length > 0) loadedWatchlist = activeItems;
+              }
+            }
+          } else {
+            setWatchlists([{ id: 'default', name: 'Default', items: loadedWatchlist }]);
+          }
+        } catch {
+          setWatchlists([{ id: 'default', name: 'Default', items: loadedWatchlist }]);
+        }
         setWatchlist(loadedWatchlist);
         const savedDrawings = readStored(DRAWINGS_STORAGE_KEY, LEGACY_DRAWINGS_KEY);
         if (savedDrawings) {
@@ -237,6 +302,40 @@ export default function HomePage() {
     }
   }, [watchlist, watchlistLoaded]);
 
+  // Keep the active named list in sync with the visible rows.
+  useEffect(() => {
+    if (!watchlistLoaded || skipWatchlistSyncRef.current) {
+      skipWatchlistSyncRef.current = false;
+      return;
+    }
+    const stripped = watchlist.map(
+      ({ symbol, name, type, exchange, logo, logoColor, category }) => ({
+        symbol,
+        name,
+        type,
+        exchange,
+        logo,
+        logoColor,
+        category,
+      })
+    );
+    setWatchlists((prev) =>
+      prev.map((list) =>
+        list.id === activeWatchlistId ? { ...list, items: stripped } : list
+      )
+    );
+  }, [watchlist, watchlistLoaded, activeWatchlistId]);
+
+  useEffect(() => {
+    if (!watchlistLoaded || watchlists.length === 0) return;
+    try {
+      localStorage.setItem(NAMED_WATCHLISTS_KEY, JSON.stringify(watchlists));
+      localStorage.setItem(ACTIVE_WATCHLIST_KEY, activeWatchlistId);
+    } catch {
+      // ignore
+    }
+  }, [watchlists, activeWatchlistId, watchlistLoaded]);
+
   // Persist drawings
   useEffect(() => {
     if (!watchlistLoaded) return;
@@ -246,6 +345,43 @@ export default function HomePage() {
       // ignore
     }
   }, [drawingsMap, watchlistLoaded]);
+
+  // Drawing preferences (magnet, visibility, cross-timeframe sharing)
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      try {
+        const raw = localStorage.getItem(DRAWING_PREFS_KEY);
+        if (raw) {
+          const saved = JSON.parse(raw) as {
+            magnet?: boolean;
+            visible?: boolean;
+            share?: boolean;
+          };
+          if (typeof saved.magnet === 'boolean') setMagnetEnabled(saved.magnet);
+          if (typeof saved.visible === 'boolean') setDrawingsVisible(saved.visible);
+          if (typeof saved.share === 'boolean') setShareDrawingsAcrossTimeframes(saved.share);
+        }
+      } catch {
+        // ignore
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        DRAWING_PREFS_KEY,
+        JSON.stringify({
+          magnet: magnetEnabled,
+          visible: drawingsVisible,
+          share: shareDrawingsAcrossTimeframes,
+        })
+      );
+    } catch {
+      // ignore
+    }
+  }, [magnetEnabled, drawingsVisible, shareDrawingsAcrossTimeframes]);
 
   // Restore/persist the width of the watchlist + details sidebar
   useEffect(() => {
@@ -288,11 +424,13 @@ export default function HomePage() {
             sma20?: unknown;
             ema50?: unknown;
             bb?: unknown;
+            rsi?: unknown;
           };
           if (typeof saved.volume === 'boolean') setShowVolume(saved.volume);
           if (typeof saved.sma20 === 'boolean') setShowSMA20(saved.sma20);
           if (typeof saved.ema50 === 'boolean') setShowEMA50(saved.ema50);
           if (typeof saved.bb === 'boolean') setShowBB(saved.bb);
+          if (typeof saved.rsi === 'boolean') setShowRSI(saved.rsi);
         }
       } catch {
         // ignore
@@ -307,12 +445,12 @@ export default function HomePage() {
     try {
       localStorage.setItem(
         INDICATORS_STORAGE_KEY,
-        JSON.stringify({ volume: showVolume, sma20: showSMA20, ema50: showEMA50, bb: showBB })
+        JSON.stringify({ volume: showVolume, sma20: showSMA20, ema50: showEMA50, bb: showBB, rsi: showRSI })
       );
     } catch {
       // ignore
     }
-  }, [showVolume, showSMA20, showEMA50, showBB]);
+  }, [showVolume, showSMA20, showEMA50, showBB, showRSI]);
 
   // Restore/persist appearance settings and apply them to the document
   useEffect(() => {
@@ -504,6 +642,53 @@ export default function HomePage() {
     };
   }, [activeSymbol, activeType]);
 
+  // Timestamped events: economic calendar for every asset class, earnings for stocks
+  const loadEvents = useCallback(async () => {
+    const requestId = ++eventsRequestRef.current;
+    setEventsLoading(true);
+    try {
+      const params = new URLSearchParams({ symbol: activeSymbol, type: activeType });
+      const res = await fetch(`/api/market/events?${params.toString()}`);
+      if (!res.ok) throw new Error('events request failed');
+      const payload = (await res.json()) as MarketEventsResponse;
+      if (requestId !== eventsRequestRef.current) return;
+      setEventsData(payload);
+      setEventsError(null);
+    } catch {
+      if (requestId === eventsRequestRef.current) {
+        setEventsError('Unable to load the event calendar right now.');
+      }
+    } finally {
+      if (requestId === eventsRequestRef.current) setEventsLoading(false);
+    }
+  }, [activeSymbol, activeType]);
+
+  useEffect(() => {
+    loadEvents();
+    const timer = window.setInterval(loadEvents, 5 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [loadEvents]);
+
+  // Restore the "show markers on chart" preference.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      try {
+        if (localStorage.getItem(EVENT_MARKERS_KEY) === '0') setShowEventMarkers(false);
+      } catch {
+        // ignore
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(EVENT_MARKERS_KEY, showEventMarkers ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [showEventMarkers]);
+
   // Helper to apply a real-time candle tick
   const applyLiveTick = useCallback(
     (tickCandle: CandleData, prevCloseOverride?: number) => {
@@ -676,6 +861,19 @@ export default function HomePage() {
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redoActionRef.current();
+        else undoActionRef.current();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        redoActionRef.current();
+        return;
+      }
+
       if (isInput) return;
 
       const key = e.key.toLowerCase();
@@ -722,11 +920,7 @@ export default function HomePage() {
       } else if (key === 'e') {
         setActiveTool('extendedLine');
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedDrawingId) {
-        setDrawingsMap((prev) => ({
-          ...prev,
-          [drawingKey]: (prev[drawingKey] ?? []).filter((d) => d.id !== selectedDrawingId),
-        }));
-        setSelectedDrawingId(null);
+        deleteSelectedRef.current();
       }
     };
 
@@ -779,19 +973,120 @@ export default function HomePage() {
     });
   }, []);
 
-  const handleAddDrawing = (drawing: Drawing) => {
-    setDrawingsMap((prev) => ({
-      ...prev,
-      [drawingKey]: [...(prev[drawingKey] ?? []), drawing],
-    }));
+  const handleSwitchWatchlist = (id: string) => {
+    const target = watchlists.find((list) => list.id === id);
+    if (!target || id === activeWatchlistId) return;
+    skipWatchlistSyncRef.current = true;
+    setActiveWatchlistId(id);
+    setWatchlist(target.items);
+    setSelectedDrawingId(null);
   };
+
+  const handleCreateWatchlist = (name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const id = `wl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setWatchlists((prev) => [...prev, { id, name: trimmed, items: [] }]);
+    skipWatchlistSyncRef.current = true;
+    setActiveWatchlistId(id);
+    setWatchlist([]);
+  };
+
+  const handleRenameWatchlist = (id: string, name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setWatchlists((prev) =>
+      prev.map((list) => (list.id === id ? { ...list, name: trimmed } : list))
+    );
+  };
+
+  const handleDeleteWatchlist = (id: string) => {
+    if (watchlists.length <= 1) return;
+    const remaining = watchlists.filter((list) => list.id !== id);
+    setWatchlists(remaining);
+    if (id === activeWatchlistId) {
+      skipWatchlistSyncRef.current = true;
+      setActiveWatchlistId(remaining[0].id);
+      setWatchlist(remaining[0].items);
+    }
+  };
+
+  const handleExportWatchlists = () => {
+    const payload = JSON.stringify(
+      { version: 1, watchlists, activeWatchlistId },
+      null,
+      2
+    );
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'openview-watchlists.json';
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportWatchlists = (file: File) => {
+    file.text().then((text) => {
+      try {
+        const parsed = JSON.parse(text) as {
+          watchlists?: NamedWatchlist[];
+          activeWatchlistId?: string;
+        };
+        if (
+          !Array.isArray(parsed.watchlists) ||
+          parsed.watchlists.length === 0 ||
+          !parsed.watchlists.every(
+            (list) => typeof list.id === 'string' && typeof list.name === 'string' && Array.isArray(list.items)
+          )
+        ) {
+          return;
+        }
+        setWatchlists(parsed.watchlists);
+        const nextActive = parsed.watchlists.some((l) => l.id === parsed.activeWatchlistId)
+          ? (parsed.activeWatchlistId as string)
+          : parsed.watchlists[0].id;
+        skipWatchlistSyncRef.current = true;
+        setActiveWatchlistId(nextActive);
+        setWatchlist(parsed.watchlists.find((l) => l.id === nextActive)?.items ?? []);
+      } catch {
+        // ignore invalid files
+      }
+    });
+  };
+
+  const recordDrawingHistory = (map: Record<string, Drawing[]>) => {
+    const past = drawingHistoryRef.current.past;
+    past.push(map);
+    if (past.length > 60) past.shift();
+    drawingHistoryRef.current.future = [];
+  };
+
+  const handleAddDrawing = useCallback(
+    (drawing: Drawing) => {
+      setDrawingsMap((prev) => {
+        recordDrawingHistory(prev);
+        return {
+          ...prev,
+          [drawingKey]: [...(prev[drawingKey] ?? []), drawing],
+        };
+      });
+    },
+    [drawingKey]
+  );
 
   // Live update while a drawing's anchor point (or its whole body) is dragged
   const handleUpdateDrawing = useCallback(
     (drawing: Drawing) => {
       setDrawingsMap((prev) => {
         const list = prev[drawingKey] ?? [];
-        if (!list.some((d) => d.id === drawing.id)) return prev;
+        const old = list.find((d) => d.id === drawing.id);
+        if (!old) return prev;
+        // Style/lock/visibility changes are undoable; continuous point drags
+        // are not (they would flood the history stack).
+        const pointsChanged =
+          JSON.stringify(old.points) !== JSON.stringify(drawing.points);
+        if (!pointsChanged) recordDrawingHistory(prev);
         return {
           ...prev,
           [drawingKey]: list.map((d) => (d.id === drawing.id ? drawing : d)),
@@ -801,39 +1096,258 @@ export default function HomePage() {
     [drawingKey]
   );
 
-  const handleUndoDrawing = () => {
+  const applyDrawingSnapshot = useCallback((snapshot: Record<string, Drawing[]>) => {
+    setDrawingsMap(snapshot);
+    setSelectedDrawingId(null);
+  }, []);
+
+  const handleUndoDrawing = useCallback(() => {
+    const { past, future } = drawingHistoryRef.current;
+    const previous = past.pop();
+    if (!previous) return;
+    future.push(drawingsMap);
+    applyDrawingSnapshot(previous);
+  }, [drawingsMap, applyDrawingSnapshot]);
+
+  const handleRedoDrawing = useCallback(() => {
+    const { past, future } = drawingHistoryRef.current;
+    const next = future.pop();
+    if (!next) return;
+    past.push(drawingsMap);
+    applyDrawingSnapshot(next);
+  }, [drawingsMap, applyDrawingSnapshot]);
+
+  const handleDeleteDrawing = useCallback(
+    (id: string) => {
+      setDrawingsMap((prev) => {
+        recordDrawingHistory(prev);
+        return {
+          ...prev,
+          [drawingKey]: (prev[drawingKey] ?? []).filter((d) => d.id !== id),
+        };
+      });
+      if (selectedDrawingId === id) setSelectedDrawingId(null);
+    },
+    [drawingKey, selectedDrawingId]
+  );
+
+  const handleDeleteSelected = useCallback(() => {
+    if (!selectedDrawingId) return;
+    handleDeleteDrawing(selectedDrawingId);
+  }, [selectedDrawingId, handleDeleteDrawing]);
+
+  const handleClearDrawings = useCallback(() => {
     setDrawingsMap((prev) => {
-      const list = prev[drawingKey] ?? [];
-      if (list.length === 0) return prev;
-      return {
-        ...prev,
-        [drawingKey]: list.slice(0, -1),
-      };
+      recordDrawingHistory(prev);
+      return { ...prev, [drawingKey]: [] };
     });
     setSelectedDrawingId(null);
-  };
+  }, [drawingKey]);
 
-  const handleDeleteSelected = () => {
-    if (!selectedDrawingId) return;
-    setDrawingsMap((prev) => ({
-      ...prev,
-      [drawingKey]: (prev[drawingKey] ?? []).filter((d) => d.id !== selectedDrawingId),
-    }));
-    setSelectedDrawingId(null);
-  };
+  const handleToggleDrawingHidden = useCallback(
+    (id: string) => {
+      setDrawingsMap((prev) => {
+        recordDrawingHistory(prev);
+        return {
+          ...prev,
+          [drawingKey]: (prev[drawingKey] ?? []).map((d) =>
+            d.id === id ? { ...d, hidden: !d.hidden } : d
+          ),
+        };
+      });
+      if (selectedDrawingId === id) setSelectedDrawingId(null);
+    },
+    [drawingKey, selectedDrawingId]
+  );
 
-  const handleClearDrawings = () => {
-    setDrawingsMap((prev) => ({
-      ...prev,
-      [drawingKey]: [],
-    }));
-    setSelectedDrawingId(null);
-  };
+  useEffect(() => {
+    undoActionRef.current = handleUndoDrawing;
+    redoActionRef.current = handleRedoDrawing;
+    deleteSelectedRef.current = handleDeleteSelected;
+  }, [handleUndoDrawing, handleRedoDrawing, handleDeleteSelected]);
 
   const watchlistSet = useMemo(
     () => new Set(watchlist.map((w) => w.symbol)),
     [watchlist]
   );
+
+  // Restore and persist alerts & paper positions
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      try {
+        const rawAlerts = localStorage.getItem(ALERTS_STORAGE_KEY);
+        if (rawAlerts) {
+          const parsed = JSON.parse(rawAlerts) as PriceAlert[];
+          if (Array.isArray(parsed)) setAlerts(parsed);
+        }
+        const rawPositions = localStorage.getItem(PAPER_POSITIONS_KEY);
+        if (rawPositions) {
+          const parsed = JSON.parse(rawPositions) as PaperPosition[];
+          if (Array.isArray(parsed)) setPositions(parsed);
+        }
+      } catch {
+        // ignore
+      } finally {
+        tradingRestoredRef.current = true;
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    if (!tradingRestoredRef.current) return;
+    try {
+      localStorage.setItem(ALERTS_STORAGE_KEY, JSON.stringify(alerts));
+    } catch {
+      // ignore
+    }
+  }, [alerts]);
+
+  useEffect(() => {
+    if (!tradingRestoredRef.current) return;
+    try {
+      localStorage.setItem(PAPER_POSITIONS_KEY, JSON.stringify(positions));
+    } catch {
+      // ignore
+    }
+  }, [positions]);
+
+  const priceLookup = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const item of watchlist) {
+      if (item.price !== undefined && item.price > 0) map[item.symbol] = item.price;
+    }
+    if (lastPrice > 0) map[activeSymbol] = lastPrice;
+    return map;
+  }, [watchlist, activeSymbol, lastPrice]);
+
+  // Evaluate active alerts whenever prices update
+  useEffect(() => {
+    if (alerts.length === 0) return;
+    const triggeredMessages: string[] = [];
+    const now = Date.now();
+    let changed = false;
+
+    const next = alerts.map((alert) => {
+      const px = priceLookup[alert.symbol];
+      if (px !== undefined && shouldTriggerAlert(alert, px)) {
+        changed = true;
+        triggeredMessages.push(
+          `${alert.symbol} crossed ${alert.direction} ${formatPrice(alert.price)} (now ${formatPrice(px)})`
+        );
+        return { ...alert, triggeredAt: now };
+      }
+      return alert;
+    });
+
+    if (changed) {
+      const frame = requestAnimationFrame(() => {
+        setAlerts(next);
+        const msg = triggeredMessages[0];
+        if (msg) {
+          setAlertToast(msg);
+          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            new Notification('OpenView Price Alert', { body: msg });
+          }
+        }
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [alerts, priceLookup]);
+
+  useEffect(() => {
+    if (!alertToast) return;
+    const timer = window.setTimeout(() => setAlertToast(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [alertToast]);
+
+  const handleCreateAlert = useCallback(
+    (symbol: string, price: number, direction?: 'above' | 'below') => {
+      const current = priceLookup[symbol] ?? price;
+      const resolvedDirection = direction ?? (price >= current ? 'above' : 'below');
+      const next: PriceAlert = {
+        id: `alert-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        symbol,
+        price,
+        direction: resolvedDirection,
+        createdAt: Date.now(),
+      };
+      setAlerts((prev) => [next, ...prev]);
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        Notification.requestPermission().catch(() => {});
+      }
+    },
+    [priceLookup]
+  );
+
+  const handleDeleteAlert = useCallback((id: string) => {
+    setAlerts((prev) => prev.filter((a) => a.id !== id));
+  }, []);
+
+  const handleOpenPosition = useCallback(
+    (input: {
+      symbol: string;
+      side: 'long' | 'short';
+      quantity: number;
+      entry: number;
+      stop: number | null;
+      target: number | null;
+    }) => {
+      const next: PaperPosition = {
+        id: `pos-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        ...input,
+        openedAt: Date.now(),
+      };
+      setPositions((prev) => [next, ...prev]);
+    },
+    []
+  );
+
+  const handleClosePosition = useCallback((id: string) => {
+    setPositions((prev) => prev.filter((p) => p.id !== id));
+  }, []);
+
+  const activeSymbolAlerts = useMemo(
+    () => alerts.filter((a) => a.symbol === activeSymbol),
+    [alerts, activeSymbol]
+  );
+
+  const activeSymbolPositions = useMemo(
+    () => positions.filter((p) => p.symbol === activeSymbol),
+    [positions, activeSymbol]
+  );
+
+  const alertCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const a of alerts) {
+      if (!a.triggeredAt) counts[a.symbol] = (counts[a.symbol] ?? 0) + 1;
+    }
+    return counts;
+  }, [alerts]);
+
+  // Events from a previous symbol must never leak onto the new chart while the
+  // next payload is still in flight.
+  const activeEvents =
+    eventsData && eventsData.symbol === activeSymbol && eventsData.assetType === activeType
+      ? eventsData
+      : null;
+
+  const upcomingEventCount = useMemo(() => {
+    if (!activeEvents) return 0;
+    const horizon = 7 * 86_400;
+    const notable = filterEconomicEvents(activeEvents.economic, {
+      from: activeEvents.generatedAt,
+      to: activeEvents.generatedAt + horizon,
+      minImpact: 'medium',
+    }).length;
+    const earnings = activeEvents.earnings.filter(
+      (report) => report.upcoming && report.reportDate <= activeEvents.generatedAt + horizon
+    ).length;
+    return notable + earnings;
+  }, [activeEvents]);
+
+  const chartEconomicEvents = showEventMarkers ? activeEvents?.economic ?? [] : [];
+  const chartEarningsEvents = showEventMarkers ? activeEvents?.earnings ?? [] : [];
 
   return (
     <div className="flex h-screen w-screen flex-col bg-[#131722] overflow-hidden">
@@ -851,6 +1365,11 @@ export default function HomePage() {
         showSMA20={showSMA20}
         showEMA50={showEMA50}
         showBB={showBB}
+        showRSI={showRSI}
+        upcomingEventCount={upcomingEventCount}
+        eventMarkersVisible={showEventMarkers}
+        eventsLoading={eventsLoading}
+        onOpenEvents={() => setEventsOpen(true)}
         onOpenSearch={() => setSearchOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         onTimeframeChange={(tf) => {
@@ -865,6 +1384,7 @@ export default function HomePage() {
         onToggleSMA20={() => setShowSMA20((v) => !v)}
         onToggleEMA50={() => setShowEMA50((v) => !v)}
         onToggleBB={() => setShowBB((v) => !v)}
+        onToggleRSI={() => setShowRSI((v) => !v)}
         onRefresh={fetchChartData}
       />
 
@@ -873,56 +1393,110 @@ export default function HomePage() {
           activeTool={activeTool}
           drawingsCount={currentDrawings.length}
           hasSelection={selectedDrawingId !== null}
+          magnetEnabled={magnetEnabled}
+          drawingsVisible={drawingsVisible}
+          layersOpen={layersOpen}
+          shareDrawingsAcrossTimeframes={shareDrawingsAcrossTimeframes}
+          onToggleMagnet={() => setMagnetEnabled((v) => !v)}
+          onToggleDrawingsVisible={() => setDrawingsVisible((v) => !v)}
+          onToggleLayers={() => setLayersOpen((v) => !v)}
+          onToggleShareDrawings={() => setShareDrawingsAcrossTimeframes((v) => !v)}
           onSelectTool={setActiveTool}
           onUndo={handleUndoDrawing}
+          onRedo={handleRedoDrawing}
           onDeleteSelected={handleDeleteSelected}
           onClearAll={handleClearDrawings}
         />
 
-        <main className="relative flex-1 min-w-0 min-h-0">
-          <TradingChart
-            symbol={activeSymbol}
-            timeframe={timeframe}
-            candles={candles}
-            liveCandle={liveCandle}
-            extendedLine={extendedLine}
-            loadingHistory={loadingHistory}
-            hasMoreHistory={hasMoreHistory}
-            onLoadMoreHistory={loadMoreHistory}
-            theme={settings.theme}
-            fontStack={FONT_FAMILY_STACKS[settings.fontFamily]}
-            chartStyle={chartStyle}
-            activeTool={activeTool}
-            drawColor={drawColor}
-            showVolume={showVolume}
-            showSMA20={showSMA20}
-            showEMA50={showEMA50}
-            showBB={showBB}
-            preMarketPrice={session?.preMarket?.price ?? null}
-            postMarketPrice={session?.afterHours?.price ?? null}
-            marketState={session?.state ?? null}
-            drawings={currentDrawings}
-            selectedDrawingId={selectedDrawingId}
-            onSelectDrawing={(id) => {
-              setDrawingBarPos(null);
-              setSelectedDrawingId(id);
-            }}
-            onAddDrawing={handleAddDrawing}
-            onUpdateDrawing={handleUpdateDrawing}
-            onToolComplete={() => setActiveTool('cursor')}
-            onSelectionPosition={setDrawingBarPos}
-          />
-          {selectedDrawing && drawingBarPos && (
-            <DrawingSettingsBar
-              key={selectedDrawing.id}
-              initialPosition={drawingBarPos ?? { x: 62, y: 60 }}
-              drawing={selectedDrawing}
-              onChange={handleUpdateDrawing}
-              onDelete={handleDeleteSelected}
-              onDeselect={() => setSelectedDrawingId(null)}
+        <div className="flex flex-1 flex-col min-w-0 min-h-0">
+          <main className="relative flex-1 min-w-0 min-h-0">
+            <TradingChart
+              symbol={activeSymbol}
+              timeframe={timeframe}
+              candles={candles}
+              liveCandle={liveCandle}
+              extendedLine={extendedLine}
+              loadingHistory={loadingHistory}
+              hasMoreHistory={hasMoreHistory}
+              onLoadMoreHistory={loadMoreHistory}
+              theme={settings.theme}
+              fontStack={FONT_FAMILY_STACKS[settings.fontFamily]}
+              chartStyle={chartStyle}
+              activeTool={activeTool}
+              drawColor={drawColor}
+              showVolume={showVolume}
+              showSMA20={showSMA20}
+              showEMA50={showEMA50}
+              showBB={showBB}
+              showRSI={showRSI}
+              preMarketPrice={session?.preMarket?.price ?? null}
+              postMarketPrice={session?.afterHours?.price ?? null}
+              marketState={session?.state ?? null}
+              drawings={currentDrawings}
+              selectedDrawingId={selectedDrawingId}
+              onSelectDrawing={(id) => {
+                setDrawingBarPos(null);
+                setSelectedDrawingId(id);
+              }}
+              onAddDrawing={handleAddDrawing}
+              onUpdateDrawing={handleUpdateDrawing}
+              onToolComplete={() => setActiveTool('cursor')}
+              onSelectionPosition={setDrawingBarPos}
+              magnetEnabled={magnetEnabled}
+              drawingsVisible={drawingsVisible}
+              alerts={activeSymbolAlerts}
+              positions={activeSymbolPositions}
+              economicEvents={chartEconomicEvents}
+              earningsEvents={chartEarningsEvents}
+              onOpenCalendar={() => setEventsOpen(true)}
+              onCreateAlert={(price) => handleCreateAlert(activeSymbol, price)}
+              onQuickOrder={(side, price) =>
+                handleOpenPosition({
+                  symbol: activeSymbol,
+                  side,
+                  quantity: 1,
+                  entry: price,
+                  stop: null,
+                  target: null,
+                })
+              }
             />
-          )}
-        </main>
+            {selectedDrawing && drawingBarPos && (
+              <DrawingSettingsBar
+                key={selectedDrawing.id}
+                initialPosition={drawingBarPos ?? { x: 62, y: 60 }}
+                drawing={selectedDrawing}
+                onChange={handleUpdateDrawing}
+                onDelete={handleDeleteSelected}
+                onDeselect={() => setSelectedDrawingId(null)}
+              />
+            )}
+            {alertToast && (
+              <div className="absolute right-3 top-3 z-30 flex items-center gap-2 rounded-md border border-[#f59e0b]/50 bg-[#1e222d]/95 px-3 py-2 text-xs text-white shadow-xl">
+                <span className="h-2 w-2 rounded-full bg-[#f59e0b]" />
+                <span>{alertToast}</span>
+                <button
+                  type="button"
+                  onClick={() => setAlertToast(null)}
+                  className="ml-1 text-[#787b86] hover:text-white"
+                >
+                  ×
+                </button>
+              </div>
+            )}
+          </main>
+          <TradingBottomDrawer
+            activeSymbol={activeSymbol}
+            lastPrice={lastPrice}
+            priceLookup={priceLookup}
+            positions={positions}
+            alerts={alerts}
+            onOpenPosition={handleOpenPosition}
+            onClosePosition={handleClosePosition}
+            onCreateAlert={handleCreateAlert}
+            onDeleteAlert={handleDeleteAlert}
+          />
+        </div>
 
         <aside
           className="relative flex shrink-0 flex-col border-l border-[#2a2e39]"
@@ -948,6 +1522,16 @@ export default function HomePage() {
               onRefreshQuotes={() => refreshQuotes()}
               onOpenSearch={() => setSearchOpen(true)}
               refreshingQuotes={refreshingQuotes}
+              watchlists={watchlists}
+              activeWatchlistId={activeWatchlistId}
+              onSwitchWatchlist={handleSwitchWatchlist}
+              onCreateWatchlist={handleCreateWatchlist}
+              onRenameWatchlist={handleRenameWatchlist}
+              onDeleteWatchlist={handleDeleteWatchlist}
+              onExportWatchlists={handleExportWatchlists}
+              onImportWatchlists={handleImportWatchlists}
+              onAddAlert={(symbol, price) => handleCreateAlert(symbol, price)}
+              alertCounts={alertCounts}
             />
           </div>
           <MarketDetailsPanel
@@ -966,11 +1550,40 @@ export default function HomePage() {
         </aside>
       </div>
 
+      {layersOpen && (
+        <DrawingLayersPanel
+          drawings={currentDrawings}
+          activeId={selectedDrawingId}
+          onSelect={(id) => {
+            setDrawingBarPos(null);
+            setSelectedDrawingId(id);
+          }}
+          onToggleHidden={handleToggleDrawingHidden}
+          onDelete={handleDeleteDrawing}
+          onClose={() => setLayersOpen(false)}
+        />
+      )}
+
       <SettingsModal
         open={settingsOpen}
         settings={settings}
         onChange={setSettings}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      <EventsCalendarModal
+        key={`${activeSymbol}-${activeType}`}
+        open={eventsOpen}
+        symbol={activeSymbol}
+        symbolName={watchlist.find((item) => item.symbol === activeSymbol)?.name}
+        assetType={activeType}
+        data={activeEvents}
+        loading={eventsLoading}
+        error={eventsError}
+        showMarkers={showEventMarkers}
+        onToggleMarkers={() => setShowEventMarkers((value) => !value)}
+        onRefresh={loadEvents}
+        onClose={() => setEventsOpen(false)}
       />
 
       <SymbolSearchModal

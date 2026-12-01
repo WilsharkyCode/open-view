@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import {
   Activity,
   BarChart2,
+  CalendarClock,
   CandlestickChart,
   Check,
   ChevronDown,
@@ -30,6 +31,12 @@ interface TopToolbarProps {
   showSMA20: boolean;
   showEMA50: boolean;
   showBB: boolean;
+  showRSI: boolean;
+  /** Upcoming economic/earnings events in the next week (badge on the calendar button). */
+  upcomingEventCount?: number;
+  eventMarkersVisible?: boolean;
+  eventsLoading?: boolean;
+  onOpenEvents?: () => void;
   onOpenSearch: () => void;
   onOpenSettings: () => void;
   onTimeframeChange: (tf: Timeframe) => void;
@@ -38,6 +45,7 @@ interface TopToolbarProps {
   onToggleSMA20: () => void;
   onToggleEMA50: () => void;
   onToggleBB: () => void;
+  onToggleRSI: () => void;
   onRefresh: () => void;
 }
 
@@ -79,6 +87,11 @@ export default function TopToolbar({
   showSMA20,
   showEMA50,
   showBB,
+  showRSI,
+  upcomingEventCount = 0,
+  eventMarkersVisible = false,
+  eventsLoading = false,
+  onOpenEvents,
   onOpenSearch,
   onOpenSettings,
   onTimeframeChange,
@@ -87,6 +100,7 @@ export default function TopToolbar({
   onToggleSMA20,
   onToggleEMA50,
   onToggleBB,
+  onToggleRSI,
   onRefresh,
 }: TopToolbarProps) {
   const isUp = change >= 0;
@@ -95,7 +109,7 @@ export default function TopToolbar({
   const indicatorButtonRef = useRef<HTMLButtonElement | null>(null);
   const indicatorMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const activeIndicatorCount = [showVolume, showSMA20, showEMA50, showBB].filter(Boolean).length;
+  const activeIndicatorCount = [showVolume, showSMA20, showEMA50, showBB, showRSI].filter(Boolean).length;
 
   const toggleIndicators = () => {
     if (!indicatorsOpen) {
@@ -317,6 +331,20 @@ export default function TopToolbar({
               {indicator.active && <Check className="h-3.5 w-3.5 text-[#2962ff]" />}
             </button>
           ))}
+          <div className="mt-1 border-t border-[#2a2e39] px-3 py-1.5 text-[9px] font-semibold uppercase tracking-wider text-[#787b86]">
+            Oscillators
+          </div>
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={showRSI}
+            onClick={onToggleRSI}
+            className="flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors hover:bg-[#2a2e39]"
+          >
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[#f0b90b]" />
+            <span className="flex-1">RSI (14)</span>
+            {showRSI && <Check className="h-3.5 w-3.5 text-[#2962ff]" />}
+          </button>
         </div>,
         document.body
       )}
@@ -357,6 +385,31 @@ export default function TopToolbar({
           />
           {dataSource === 'live' ? 'LIVE' : 'SIM'}
         </span>
+
+        {onOpenEvents && (
+          <button
+            type="button"
+            onClick={onOpenEvents}
+            title={
+              upcomingEventCount > 0
+                ? `Events calendar — ${upcomingEventCount} upcoming events this week`
+                : 'Events calendar'
+            }
+            className={`relative rounded p-1.5 transition-colors hover:bg-[#2a2e39] hover:text-white ${
+              eventMarkersVisible ? 'text-[#22b8b0]' : 'text-[#b2b5be]'
+            }`}
+          >
+            <CalendarClock className={`h-4 w-4 ${eventsLoading ? 'animate-pulse' : ''}`} />
+            {upcomingEventCount > 0 && (
+              <span className="absolute -right-0.5 -top-0.5 min-w-[13px] rounded-full bg-[#f23645] px-1 text-center text-[8px] font-semibold leading-[13px] text-white">
+                {upcomingEventCount > 9 ? '9+' : upcomingEventCount}
+              </span>
+            )}
+            {eventMarkersVisible && (
+              <span className="absolute bottom-0.5 right-0.5 h-1 w-1 rounded-full bg-[#22b8b0]" />
+            )}
+          </button>
+        )}
 
         <button
           type="button"

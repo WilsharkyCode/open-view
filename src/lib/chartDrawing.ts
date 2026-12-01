@@ -346,6 +346,92 @@ export function getDrawingGeometry(
       geometry.anchors.push(p1, p2, p3);
       break;
     }
+    case 'fibRetracement':
+    case 'fibExtension': {
+      if (!p2) return null;
+      const ratios =
+        drawing.type === 'fibRetracement'
+          ? [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1]
+          : [0, 0.382, 0.618, 1, 1.272, 1.618, 2.618];
+      for (const ratio of ratios) {
+        const y = p1.y + (p2.y - p1.y) * ratio;
+        geometry.segments.push({ a: { x: 0, y }, b: { x: width, y } });
+      }
+      geometry.polygons.push([
+        { x: 0, y: p1.y },
+        { x: width, y: p1.y },
+        { x: width, y: p2.y },
+        { x: 0, y: p2.y },
+      ]);
+      geometry.anchors.push(p1, p2);
+      break;
+    }
+    case 'rectangle': {
+      if (!p2) return null;
+      const corners = [
+        p1,
+        { x: p2.x, y: p1.y },
+        p2,
+        { x: p1.x, y: p2.y },
+      ];
+      geometry.polygons.push(corners);
+      for (let i = 0; i < corners.length; i++) {
+        geometry.segments.push({ a: corners[i], b: corners[(i + 1) % corners.length] });
+      }
+      geometry.anchors.push(p1, p2);
+      break;
+    }
+    case 'ellipse': {
+      if (!p2) return null;
+      const cx = (p1.x + p2.x) / 2;
+      const cy = (p1.y + p2.y) / 2;
+      const rx = Math.max(2, Math.abs(p2.x - p1.x) / 2);
+      const ry = Math.max(2, Math.abs(p2.y - p1.y) / 2);
+      const outline: PixelPoint[] = [];
+      for (let i = 0; i <= 48; i++) {
+        const angle = (i / 48) * Math.PI * 2;
+        outline.push({
+          x: cx + Math.cos(angle) * rx,
+          y: cy + Math.sin(angle) * ry,
+        });
+      }
+      geometry.polygons.push(outline);
+      for (let i = 1; i < outline.length; i++) {
+        geometry.segments.push({ a: outline[i - 1], b: outline[i] });
+      }
+      geometry.anchors.push(p1, p2);
+      break;
+    }
+    case 'brush':
+    case 'highlighter': {
+      for (let i = 1; i < pts.length; i++) {
+        geometry.segments.push({ a: pts[i - 1], b: pts[i] });
+      }
+      if (pts.length > 0) geometry.anchors.push(pts[0], pts[pts.length - 1]);
+      break;
+    }
+    case 'text':
+    case 'callout': {
+      // A tiny invisible segment makes the label hit-testable.
+      geometry.segments.push({ a: p1, b: { x: p1.x + 1, y: p1.y } });
+      geometry.anchors.push(p1);
+      break;
+    }
+    case 'longPosition':
+    case 'shortPosition': {
+      if (!p2 || !p3) return null;
+      for (const point of [p1, p2, p3]) {
+        geometry.segments.push({ a: { x: 0, y: point.y }, b: { x: width, y: point.y } });
+      }
+      geometry.polygons.push([
+        { x: 0, y: p2.y },
+        { x: width, y: p2.y },
+        { x: width, y: p3.y },
+        { x: 0, y: p3.y },
+      ]);
+      geometry.anchors.push(p1, p2, p3);
+      break;
+    }
     default:
       return null;
   }
@@ -456,6 +542,10 @@ export function renderDrawing(
   ctx.save();
   ctx.strokeStyle = accent;
   ctx.lineWidth = selected ? drawing.lineWidth + 1 : drawing.lineWidth;
+  if (drawing.type === 'highlighter' && !preview) {
+    ctx.lineWidth = Math.max(7, drawing.lineWidth * 4);
+    ctx.globalAlpha = 0.35;
+  }
   if (preview) ctx.setLineDash([5, 4]);
   else if (drawing.lineStyle === 'dashed') ctx.setLineDash([9, 5]);
   else if (drawing.lineStyle === 'dotted') ctx.setLineDash([2, 4]);
@@ -555,6 +645,81 @@ export function renderDrawing(
     ctx.textBaseline = 'middle';
     ctx.fillText(label, boxX + 6, boxY + boxH / 2);
     ctx.restore();
+  }
+
+  if (
+    drawing.type === 'fibRetracement' ||
+    drawing.type === 'fibExtension'
+  ) {
+    const p1Price = drawing.points[0]?.price ?? 0;
+    const p2Price = drawing.points[1]?.price ?? p1Price;
+    const ratios =
+      drawing.type === 'fibRetracement'
+        ? [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1]
+        : [0, 0.382, 0.618, 1, 1.272, 1.618, 2.618];
+    ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = withAlpha(accent, 0.9);
+    for (const ratio of ratios) {
+      const index = geometry.segments[ratio === 0 ? 0 : ratios.indexOf(ratio)];
+      const y = index?.a.y ?? geometry.anchors[0]?.y ?? 0;
+      if (!Number.isFinite(y)) continue;
+      ctx.fillText(
+        `${(ratio * 100).toFixed(1)}%  ${formatPrice(p1Price + (p2Price - p1Price) * ratio)}`,
+        6,
+        Math.max(10, Math.min(height - 10, y - 7))
+      );
+    }
+  }
+
+  if (drawing.type === 'longPosition' || drawing.type === 'shortPosition') {
+    const labels =
+      drawing.type === 'longPosition'
+        ? ['ENTRY', 'STOP', 'TARGET']
+        : ['ENTRY', 'STOP', 'TARGET'];
+    ctx.font = '600 10px Inter, system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    geometry.anchors.slice(0, 3).forEach((anchor, index) => {
+      const y = Math.max(10, Math.min(height - 10, anchor.y - 8));
+      const text = labels[index];
+      const textW = ctx.measureText(text).width;
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.roundRect(width - textW - 12, y - 8, textW + 10, 16, 3);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(text, width - textW - 7, y);
+    });
+  }
+
+  if (drawing.type === 'text' || drawing.type === 'callout') {
+    const anchor = geometry.anchors[0];
+    if (anchor) {
+      const label = drawing.text || (drawing.type === 'text' ? 'Text' : 'Callout');
+      ctx.font = '600 11px Inter, system-ui, sans-serif';
+      const textW = ctx.measureText(label).width;
+      const boxW = textW + 14;
+      const boxH = 22;
+      const x = Math.max(2, Math.min(anchor.x, width - boxW - 2));
+      const y = Math.max(2, Math.min(anchor.y - boxH - 6, height - boxH - 2));
+      ctx.fillStyle = withAlpha(accent, 0.18);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(x, y, boxW, boxH, 4);
+      ctx.fill();
+      ctx.stroke();
+      if (drawing.type === 'callout') {
+        ctx.beginPath();
+        ctx.moveTo(x + 12, y + boxH);
+        ctx.lineTo(x + 6, y + boxH + 8);
+        ctx.lineTo(x + 20, y + boxH);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, x + 7, y + boxH / 2);
+    }
   }
 
   if (selected || preview) {
@@ -797,4 +962,36 @@ export function computeBollingerBands(
     lower.push({ time, value: mean - deviation });
   }
   return { middle, upper, lower };
+}
+
+/** Wilder's Relative Strength Index (RSI), 0–100 scale. */
+export function computeRSI(candles: CandleData[], period = 14) {
+  const result: { time: number; value: number }[] = [];
+  if (candles.length <= period || period <= 0) return result;
+
+  let gainSum = 0;
+  let lossSum = 0;
+  for (let i = 1; i <= period; i++) {
+    const diff = candles[i].close - candles[i - 1].close;
+    if (diff >= 0) gainSum += diff;
+    else lossSum += -diff;
+  }
+
+  let avgGain = gainSum / period;
+  let avgLoss = lossSum / period;
+  const toRsi = (g: number, l: number) =>
+    l === 0 ? (g === 0 ? 50 : 100) : 100 - 100 / (1 + g / l);
+
+  result.push({ time: candles[period].time, value: toRsi(avgGain, avgLoss) });
+
+  for (let i = period + 1; i < candles.length; i++) {
+    const diff = candles[i].close - candles[i - 1].close;
+    const gain = diff >= 0 ? diff : 0;
+    const loss = diff < 0 ? -diff : 0;
+    avgGain = (avgGain * (period - 1) + gain) / period;
+    avgLoss = (avgLoss * (period - 1) + loss) / period;
+    result.push({ time: candles[i].time, value: toRsi(avgGain, avgLoss) });
+  }
+
+  return result;
 }

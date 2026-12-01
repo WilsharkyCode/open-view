@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   computeBollingerBands,
   computeEMA,
+  computeRSI,
   computeSMA,
   formatDuration,
   getDrawingGeometry,
@@ -51,6 +52,28 @@ describe('chartDrawing indicators', () => {
     const expectedDev = Math.sqrt(8 / 3) * 2;
     expect(bb.upper[0].value).toBeCloseTo(12 + expectedDev, 5);
     expect(bb.lower[0].value).toBeCloseTo(12 - expectedDev, 5);
+  });
+
+  it('computes Wilder RSI bounded between 0 and 100', () => {
+    // Strictly rising series -> RSI = 100
+    const rising = computeRSI(sampleCandles, 3);
+    expect(rising).toHaveLength(2);
+    expect(rising[0].time).toBe(4);
+    expect(rising[0].value).toBe(100);
+    expect(rising[1].value).toBe(100);
+
+    // Mixed series -> RSI strictly between 0 and 100
+    const mixedCandles: CandleData[] = [
+      { time: 1, open: 10, high: 10, low: 10, close: 10, volume: 10 },
+      { time: 2, open: 12, high: 12, low: 12, close: 12, volume: 10 },
+      { time: 3, open: 11, high: 11, low: 11, close: 11, volume: 10 },
+      { time: 4, open: 13, high: 13, low: 13, close: 13, volume: 10 },
+      { time: 5, open: 12, high: 12, low: 12, close: 12, volume: 10 },
+    ];
+    const mixed = computeRSI(mixedCandles, 3);
+    expect(mixed).toHaveLength(2);
+    expect(mixed[0].value).toBeGreaterThan(50);
+    expect(mixed[0].value).toBeLessThan(100);
   });
 });
 

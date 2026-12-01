@@ -4,6 +4,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Crosshair,
   Eraser,
+  Eye,
+  EyeOff,
+  Layers,
+  Link2,
+  Magnet,
+  Redo2,
   Ruler,
   Shapes,
   Trash2,
@@ -21,13 +27,30 @@ interface DrawingToolbarProps {
   activeTool: DrawingTool;
   drawingsCount: number;
   hasSelection: boolean;
+  magnetEnabled: boolean;
+  drawingsVisible: boolean;
+  layersOpen: boolean;
+  shareDrawingsAcrossTimeframes: boolean;
+  onToggleMagnet: () => void;
+  onToggleDrawingsVisible: () => void;
+  onToggleLayers: () => void;
+  onToggleShareDrawings: () => void;
   onSelectTool: (tool: DrawingTool) => void;
   onUndo: () => void;
+  onRedo: () => void;
   onDeleteSelected: () => void;
   onClearAll: () => void;
 }
 
-const GROUPS: DrawingGroup[] = ['lines', 'channels', 'pitchforks'];
+const GROUPS: DrawingGroup[] = [
+  'lines',
+  'channels',
+  'pitchforks',
+  'fibonacci',
+  'shapes',
+  'annotations',
+  'positions',
+];
 
 /** Compact 18x18 line glyphs, one per drawing tool. */
 const GLYPHS: Record<DrawingType, React.ReactNode> = {
@@ -151,6 +174,63 @@ const GLYPHS: Record<DrawingType, React.ReactNode> = {
       <path d="M15 10 L13 3" />
     </>
   ),
+  fibRetracement: (
+    <>
+      <path d="M3 4 H15" />
+      <path d="M3 7 H15" />
+      <path d="M3 10 H15" />
+      <path d="M3 13 H15" />
+      <path d="M6 2 V16" />
+    </>
+  ),
+  fibExtension: (
+    <>
+      <path d="M4 3 H14" />
+      <path d="M4 7 H14" />
+      <path d="M4 11 H14" />
+      <path d="M4 15 H14" />
+      <path d="M10 2 V16" />
+    </>
+  ),
+  rectangle: <rect x="3" y="5" width="12" height="8" rx="1" />,
+  ellipse: <ellipse cx="9" cy="9" rx="6" ry="4.5" />,
+  brush: (
+    <>
+      <path d="M2 14 C5 5, 9 13, 15 4" />
+      <circle cx="15" cy="4" r="1" />
+    </>
+  ),
+  highlighter: (
+    <>
+      <path d="M2 13 L14 4" />
+      <path d="M3 15 L15 6" />
+    </>
+  ),
+  text: (
+    <>
+      <path d="M4 4 H14" />
+      <path d="M9 4 V14" />
+      <path d="M7 14 H11" />
+    </>
+  ),
+  callout: (
+    <>
+      <rect x="2" y="3" width="12" height="9" rx="1.5" />
+      <path d="M5 12 L4 16 L8 12" />
+    </>
+  ),
+  longPosition: (
+    <>
+      <path d="M3 13 L8 8 L11 11 L15 4" />
+      <path d="M12 4 H15 V7" />
+    </>
+  ),
+  shortPosition: (
+    <>
+      <path d="M3 5 L8 10 L11 7 L15 14" />
+      <path d="M12 14 H15 V11" />
+    </>
+  ),
 };
 
 function ToolGlyph({ type }: { type: DrawingType }) {
@@ -174,8 +254,17 @@ export default function DrawingToolbar({
   activeTool,
   drawingsCount,
   hasSelection,
+  magnetEnabled,
+  drawingsVisible,
+  layersOpen,
+  shareDrawingsAcrossTimeframes,
+  onToggleMagnet,
+  onToggleDrawingsVisible,
+  onToggleLayers,
+  onToggleShareDrawings,
   onSelectTool,
   onUndo,
+  onRedo,
   onDeleteSelected,
   onClearAll,
 }: DrawingToolbarProps) {
@@ -315,6 +404,58 @@ export default function DrawingToolbar({
       </div>
 
       <div className="flex flex-col items-center gap-1">
+        <button
+          type="button"
+          onClick={onToggleMagnet}
+          title={magnetEnabled ? 'Snap to OHLC (on)' : 'Snap to OHLC (off)'}
+          className={`flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
+            magnetEnabled
+              ? 'bg-[#2962ff]/20 text-[#2962ff]'
+              : 'text-[#b2b5be] hover:bg-[#2a2e39] hover:text-white'
+          }`}
+        >
+          <Magnet className="h-4 w-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleDrawingsVisible}
+          title={drawingsVisible ? 'Hide all drawings' : 'Show all drawings'}
+          className="flex h-9 w-9 items-center justify-center rounded-md text-[#b2b5be] hover:bg-[#2a2e39] hover:text-white transition-colors"
+        >
+          {drawingsVisible ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleLayers}
+          title="Objects / layers"
+          className={`flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
+            layersOpen
+              ? 'bg-[#2962ff]/20 text-[#2962ff]'
+              : 'text-[#b2b5be] hover:bg-[#2a2e39] hover:text-white'
+          }`}
+        >
+          <Layers className="h-4 w-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleShareDrawings}
+          title={
+            shareDrawingsAcrossTimeframes
+              ? 'Sync drawings across timeframes (on)'
+              : 'Sync drawings across timeframes (off)'
+          }
+          className={`flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
+            shareDrawingsAcrossTimeframes
+              ? 'bg-[#2962ff]/20 text-[#2962ff]'
+              : 'text-[#b2b5be] hover:bg-[#2a2e39] hover:text-white'
+          }`}
+        >
+          <Link2 className="h-4 w-4" />
+        </button>
+
         {hasSelection && (
           <button
             type="button"
@@ -334,6 +475,15 @@ export default function DrawingToolbar({
           className="flex h-9 w-9 items-center justify-center rounded-md text-[#b2b5be] hover:bg-[#2a2e39] hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-colors"
         >
           <Undo2 className="h-4 w-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onRedo}
+          title="Redo (Ctrl+Y)"
+          className="flex h-9 w-9 items-center justify-center rounded-md text-[#b2b5be] hover:bg-[#2a2e39] hover:text-white transition-colors"
+        >
+          <Redo2 className="h-4 w-4" />
         </button>
 
         <button
