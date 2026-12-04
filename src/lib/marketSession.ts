@@ -43,6 +43,7 @@ const US_MARKET_HOLIDAYS: Record<number, string[]> = {
   ],
 };
 
+/** True when the exchange date is a full-day US equity market closure. */
 export function isMarketHoliday(dateKey: string): boolean {
   const year = Number(dateKey.slice(0, 4));
   return US_MARKET_HOLIDAYS[year]?.includes(dateKey) ?? false;
@@ -197,6 +198,7 @@ export function zonedTimeToUnix(
 ): number {
   const [year, month, day] = dateKey.split('-').map(Number);
   const utcGuess = Math.floor(Date.UTC(year, month - 1, day, hour, minute) / 1000);
+  // Re-resolve at the guessed instant so the offset is correct across DST changes.
   const firstOffset = getTimeZoneOffsetSeconds(timeZone, utcGuess);
   const firstResult = utcGuess - firstOffset;
   const secondOffset = getTimeZoneOffsetSeconds(timeZone, firstResult);

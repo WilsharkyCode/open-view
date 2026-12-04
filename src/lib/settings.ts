@@ -2,6 +2,7 @@ export type ThemeMode = 'dark' | 'light' | 'cyberdeck';
 export type FontSize = 'small' | 'medium' | 'large';
 export type FontFamily = 'system' | 'inter' | 'arial' | 'georgia' | 'mono';
 
+/** Appearance preferences persisted in localStorage. */
 export interface AppSettings {
   theme: ThemeMode;
   fontSize: FontSize;

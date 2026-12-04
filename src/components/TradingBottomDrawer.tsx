@@ -1,10 +1,15 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Bell, ChevronDown, ChevronUp, Plus, Trash2, TrendingDown, TrendingUp, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Bell, ChevronDown, ChevronUp, Clock, Plus, Trash2, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { PaperPosition, PriceAlert } from '@/types/trading';
 import { formatPrice } from '@/lib/symbols';
 import { computePositionPnl } from '@/lib/tradingHelpers';
+import {
+  TIME_ZONE_OPTIONS,
+  TIME_ZONE_STORAGE_KEY,
+  formatClock,
+} from '@/lib/timeZones';
 
 interface TradingBottomDrawerProps {
   activeSymbol: string;
@@ -27,6 +32,7 @@ interface TradingBottomDrawerProps {
 
 type DrawerTab = 'positions' | 'alerts' | 'ticket';
 
+/** Collapsible drawer for paper positions, price alerts and the order ticket. */
 export default function TradingBottomDrawer({
   activeSymbol,
   lastPrice,
@@ -38,6 +44,7 @@ export default function TradingBottomDrawer({
   onCreateAlert,
   onDeleteAlert,
 }: TradingBottomDrawerProps) {
+  // Drawer open/closed state and the currently selected tab.
   const [expanded, setExpanded] = useState(false);
   const [tab, setTab] = useState<DrawerTab>('positions');
 
@@ -52,6 +59,13 @@ export default function TradingBottomDrawer({
   const [alertPriceText, setAlertPriceText] = useState('');
   const [alertDirection, setAlertDirection] = useState<'above' | 'below'>('above');
 
+  // Status-bar clock with a selectable time zone.
+  const [now, setNow] = useState<Date | null>(null);
+  const [zoneId, setZoneId] = useState('local');
+  const [zoneMenuOpen, setZoneMenuOpen] = useState(false);
+  const zoneMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Mark positions to the live price when available, otherwise the cached price or entry.
   const totalPnl = positions.reduce((sum, pos) => {
     const px = pos.symbol === activeSymbol ? lastPrice : (priceLookup[pos.symbol] ?? pos.entry);
     return sum + computePositionPnl(pos, px);
@@ -59,6 +73,60 @@ export default function TradingBottomDrawer({
 
   const activeAlertsCount = alerts.filter((a) => !a.triggeredAt).length;
 
+  // Advance the status-bar clock once per second.
+  useEffect(() => {
+    setNow(new Date());
+    const timer = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Restore a previously chosen time zone from localStorage.
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(TIME_ZONE_STORAGE_KEY);
+      if (saved && TIME_ZONE_OPTIONS.some((option) => option.id === saved)) {
+        setZoneId(saved);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  // Dismiss the time-zone menu on an outside click or Escape.
+  useEffect(() => {
+    if (!zoneMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (zoneMenuRef.current && !zoneMenuRef.current.contains(event.target as Node)) {
+        setZoneMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setZoneMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [zoneMenuOpen]);
+
+  const selectedZone =
+    TIME_ZONE_OPTIONS.find((option) => option.id === zoneId) ?? TIME_ZONE_OPTIONS[0];
+  const clockText = now ? formatClock(now, selectedZone.zone) : '--:--:--';
+
+  // Persist the chosen zone and close the menu.
+  const selectZone = (id: string) => {
+    setZoneId(id);
+    setZoneMenuOpen(false);
+    try {
+      localStorage.setItem(TIME_ZONE_STORAGE_KEY, id);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  // Validate the ticket, defaulting a blank entry to the live price, then submit.
   const handleSubmitOrder = (e: React.FormEvent) => {
     e.preventDefault();
     const quantity = Number(qtyText);
@@ -82,6 +150,7 @@ export default function TradingBottomDrawer({
     setTab('positions');
   };
 
+  // Create an alert, defaulting a blank price to the current market price.
   const handleSubmitAlert = (e: React.FormEvent) => {
     e.preventDefault();
     const price = alertPriceText.trim() ? Number(alertPriceText) : lastPrice;
@@ -142,6 +211,50 @@ export default function TradingBottomDrawer({
         </div>
 
         <div className="flex items-center gap-3">
+          <div className="relative shrink-0" ref={zoneMenuRef}>
+            <button
+              type="button"
+              onClick={() => setZoneMenuOpen((open) => !open)}
+              title="Time zone"
+              aria-haspopup="menu"
+              aria-expanded={zoneMenuOpen}
+              className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 font-mono text-[11px] tabular-nums text-[#d1d4dc] transition-colors hover:bg-[#2a2e39] hover:text-white"
+            >
+              <Clock className="h-3 w-3 text-[#787b86]" />
+              <span>{clockText}</span>
+              <ChevronDown
+                className={`h-3 w-3 text-[#787b86] transition-transform ${
+                  zoneMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+            {zoneMenuOpen && (
+              <div
+                role="menu"
+                className="absolute bottom-full right-0 z-50 mb-1 w-56 overflow-hidden rounded-md border border-[#363a45] bg-[#1e222d] py-1 text-[11px] shadow-2xl"
+              >
+                <div className="px-3 py-1.5 text-[9px] font-semibold uppercase tracking-wider text-[#787b86]">
+                  Time zone
+                </div>
+                {TIME_ZONE_OPTIONS.map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={option.id === zoneId}
+                    onClick={() => selectZone(option.id)}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[#b2b5be] transition-colors hover:bg-[#2a2e39] hover:text-white"
+                  >
+                    <span className="w-3 shrink-0 text-[#2962ff]">
+                      {option.id === zoneId ? '✓' : ''}
+                    </span>
+                    <span className="truncate">{option.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
           {positions.length > 0 && (
             <span className="font-mono text-[11px]">
               P&amp;L:{' '}

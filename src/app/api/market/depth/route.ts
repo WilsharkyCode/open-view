@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCryptoDepthAndTrades } from '@/lib/marketExtras';
 
+/** Return crypto order-book depth and recent trades for a symbol. */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const symbol = searchParams.get('symbol') || 'BTCUSDT';

@@ -48,10 +48,12 @@ interface MarketDetailsPanelProps {
   loading: boolean;
 }
 
+// Clamp a value to a range, tolerating a reversed min/max pair.
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), Math.max(min, max));
 }
 
+// Abbreviate large volumes/caps with B/M/K suffixes.
 function formatVolume(value: number | null): string {
   if (value == null || !Number.isFinite(value)) return '—';
   if (value >= 1e9) return `${(value / 1e9).toFixed(2)}B`;
@@ -60,27 +62,32 @@ function formatVolume(value: number | null): string {
   return value.toLocaleString('en-US');
 }
 
+// Format a number with an explicit plus sign for non-negative values.
 function signed(value: number, suffix = ''): string {
   return `${value >= 0 ? '+' : ''}${value.toFixed(2)}${suffix}`;
 }
 
+// Map a 0-100 technicals score to a point on the semicircular gauge.
 function gaugePoint(cx: number, cy: number, r: number, score: number) {
   const angle = Math.PI * (1 - Math.max(0, Math.min(100, score)) / 100);
   return { x: cx + r * Math.cos(angle), y: cy - r * Math.sin(angle) };
 }
 
+// SVG path for one colored segment of the technicals gauge.
 function gaugeArc(cx: number, cy: number, r: number, from: number, to: number): string {
   const a = gaugePoint(cx, cy, r, from);
   const b = gaugePoint(cx, cy, r, to);
   return `M ${a.x} ${a.y} A ${r} ${r} 0 0 1 ${b.x} ${b.y}`;
 }
 
+// Label an exchange's current UTC offset, e.g. GMT-4 or GMT+5.5.
 function gmtLabel(timeZone: string, now: number): string {
   const hours = getTimeZoneOffsetSeconds(timeZone, now) / 3600;
   const rounded = Number.isInteger(hours) ? hours : Number(hours.toFixed(1));
   return `GMT${rounded >= 0 ? '+' : ''}${rounded}`;
 }
 
+// Render a published timestamp as a compact "time ago" label.
 function formatRelativeTime(epochSeconds: number): string {
   const diff = Math.max(0, Math.floor(Date.now() / 1000) - epochSeconds);
   if (diff < 60) return 'just now';
@@ -89,6 +96,7 @@ function formatRelativeTime(epochSeconds: number): string {
   return `${Math.floor(diff / 86400)}d ago`;
 }
 
+// Short calendar date used by earnings and headline rows.
 function formatShortDate(epochSeconds: number): string {
   return new Date(epochSeconds * 1000).toLocaleDateString('en-US', {
     month: 'short',
@@ -97,6 +105,7 @@ function formatShortDate(epochSeconds: number): string {
   });
 }
 
+// 24-hour clock format for recent trade prints.
 function formatTradeTime(epochMs: number): string {
   return new Date(epochMs).toLocaleTimeString('en-US', {
     hour12: false,
@@ -108,6 +117,7 @@ function formatTradeTime(epochMs: number): string {
 
 type DetailsTab = 'overview' | 'news' | 'book';
 
+// Compact quote tile for one trading session (pre-market, regular, after hours).
 function QuoteCard({
   label,
   quote,
@@ -156,6 +166,7 @@ export default function MarketDetailsPanel({
   changePercent,
   loading,
 }: MarketDetailsPanelProps) {
+  // Panel height, clock, selected tab and data for the async tabs.
   const [height, setHeight] = useState(DEFAULT_HEIGHT);
   const restoredRef = useRef(false);
   const [now, setNow] = useState(0);
@@ -165,6 +176,7 @@ export default function MarketDetailsPanel({
   const [depthData, setDepthData] = useState<CryptoDepthResponse | null>(null);
   const [loadingDepth, setLoadingDepth] = useState(false);
 
+  // Restore the persisted panel height once the initial render has hydrated.
   useEffect(() => {
     // Defer to a frame so the initial (server-rendered) height hydrates first.
     const frame = requestAnimationFrame(() => {
@@ -179,16 +191,19 @@ export default function MarketDetailsPanel({
     return () => cancelAnimationFrame(frame);
   }, []);
 
+  // Seed the clock after hydration so prerendering never reads Date.now().
   useEffect(() => {
     const frame = requestAnimationFrame(() => setNow(Math.floor(Date.now() / 1000)));
     return () => cancelAnimationFrame(frame);
   }, []);
 
+  // Refresh the clock so session state and countdown labels stay accurate.
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 30_000);
     return () => window.clearInterval(timer);
   }, []);
 
+  // Resize by tracking pointer movement on window until the drag ends.
   const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     const startY = event.clientY;
@@ -211,6 +226,7 @@ export default function MarketDetailsPanel({
     window.addEventListener('pointerup', finish);
   };
 
+  // Persist height changes, but only after the saved value was restored.
   useEffect(() => {
     if (!restoredRef.current) return;
     try {
@@ -225,8 +241,10 @@ export default function MarketDetailsPanel({
   const isCrypto = assetType === 'crypto';
   const isForex = assetType === 'forex';
   const isStock = assetType === 'stock';
+  // The order-book tab only applies to crypto; others fall back to Overview.
   const effectiveTab: DetailsTab = !isCrypto && activeTab === 'book' ? 'overview' : activeTab;
 
+  // Load news and earnings lazily the first time the News tab is displayed.
   useEffect(() => {
     if (effectiveTab !== 'news' || symbol === '—') return;
     let cancelled = false;
@@ -248,6 +266,7 @@ export default function MarketDetailsPanel({
     };
   }, [effectiveTab, symbol, assetType]);
 
+  // Poll the order book every few seconds while the crypto Book tab is active.
   useEffect(() => {
     if (effectiveTab !== 'book' || !isCrypto || symbol === '—') return;
     let cancelled = false;
@@ -273,6 +292,7 @@ export default function MarketDetailsPanel({
       window.clearInterval(timer);
     };
   }, [effectiveTab, isCrypto, symbol, lastPrice]);
+  // Derive market-state labels, colors and countdowns for the current symbol.
   const state = session?.state ?? 'closed';
   const timezone = session?.timezone ?? 'America/New_York';
   const stateLabel = isCrypto ? '24/7 market' : isForex ? '24/5 forex market' : MARKET_STATE_LABELS[state];
@@ -306,7 +326,7 @@ export default function MarketDetailsPanel({
         <GripHorizontal className="h-3 w-4 rotate-90 text-[#4c5060] group-hover:text-[#9598a1]" />
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 pb-3">
+      <div className="ov-hover-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 pb-3">
         {/* Identity */}
         <div className="flex items-start gap-2 pt-2.5">
           <SymbolLogo

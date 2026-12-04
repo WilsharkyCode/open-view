@@ -90,10 +90,12 @@ const YAHOO_SYMBOL_OVERRIDES: Record<string, string> = {
   US10Y: '^TNX',
 };
 
+// Map app symbols to the ticker Yahoo actually serves (indices, futures, FX).
 function yahooSymbol(symbol: string): string {
   return YAHOO_SYMBOL_OVERRIDES[symbol] ?? symbol;
 }
 
+// FNV-1a hash: a stable seed so simulations look the same across reloads.
 function hashSymbol(str: string): number {
   let h = 2166136261;
   for (let i = 0; i < str.length; i++) {
@@ -103,6 +105,7 @@ function hashSymbol(str: string): number {
   return h >>> 0;
 }
 
+// Small linear-congruential PRNG seeded from the symbol.
 function createRng(seed: number) {
   let s = seed || 123456789;
   return () => {
@@ -111,6 +114,7 @@ function createRng(seed: number) {
   };
 }
 
+/** Deterministic seeded OHLCV fallback for symbols/providers without live data. */
 export function generateSyntheticOHLCV(
   symbol: string,
   timeframe: Timeframe,
@@ -179,6 +183,7 @@ export const BINANCE_INTERVAL: Record<Timeframe, string> = {
   '1W': '1w',
 };
 
+// Binance klines with a hard timeout; any failure yields null for fallback.
 async function fetchBinanceKlines(
   symbol: string,
   timeframe: Timeframe,
@@ -269,6 +274,7 @@ function classifySession(minutes: number): 'pre' | 'regular' | 'post' | 'other' 
   return 'other';
 }
 
+// Extract aligned OHLC arrays from Yahoo's JSON, skipping null-valued bars.
 function parseYahooCandles(json: unknown): CandleData[] {
   const result = (json as { chart?: { result?: unknown[] } })?.chart?.result?.[0] as
     | {
@@ -310,6 +316,7 @@ function parseYahooCandles(json: unknown): CandleData[] {
   return deduped;
 }
 
+// Fetch Yahoo bars together with metadata (timezone, quotes, session info).
 async function fetchYahooChartResult(
   symbol: string,
   timeframe: Timeframe,
@@ -353,6 +360,7 @@ async function fetchYahooChart(
   return result?.candles ?? null;
 }
 
+/** A page of older candles plus whether more back-history may exist. */
 export interface HistoryPage {
   candles: CandleData[];
   hasMore: boolean;
@@ -360,6 +368,7 @@ export interface HistoryPage {
 
 const HISTORY_PAGE_SIZE = 1000;
 
+// One Binance history page ending at `endTimeMs`.
 async function fetchBinancePage(
   pair: string,
   interval: string,
@@ -388,6 +397,7 @@ async function fetchBinancePage(
   }
 }
 
+// Walk backwards page by page until a short page signals the start of history.
 async function fetchBinanceHistory(
   symbol: string,
   timeframe: Timeframe,
@@ -410,6 +420,7 @@ async function fetchBinanceHistory(
   return collected;
 }
 
+// One Yahoo history window bounded by explicit start/end timestamps.
 async function fetchYahooWindow(
   symbol: string,
   timeframe: Timeframe,
@@ -437,6 +448,7 @@ async function fetchYahooWindow(
   }
 }
 
+// Back-fill Yahoo bars by shifting the window earlier until a gap appears.
 async function fetchYahooHistory(
   symbol: string,
   timeframe: Timeframe,
@@ -492,6 +504,7 @@ const KNOWN_CIRCULATING_SUPPLY: Record<string, number> = {
   ADAUSDT: 36_000_000_000,
 };
 
+// Known crypto supplies where available; otherwise a stable deterministic value.
 function circulatingSupply(symbol: string, type: AssetType): number {
   if (type === 'crypto') {
     return KNOWN_CIRCULATING_SUPPLY[symbol] ?? 1_000_000 + (hashSymbol(symbol) % 900) * 1_000_000;
@@ -499,6 +512,7 @@ function circulatingSupply(symbol: string, type: AssetType): number {
   return 50_000_000 + (hashSymbol(symbol) % 400) * 10_000_000;
 }
 
+// Percent change from the last close at or before `targetTime` to `lastPrice`.
 function performanceSince(candles: CandleData[], lastPrice: number, targetTime: number): number {
   let base = candles[0]?.close ?? lastPrice;
   for (const candle of candles) {
@@ -508,6 +522,7 @@ function performanceSince(candles: CandleData[], lastPrice: number, targetTime: 
   return base > 0 ? ((lastPrice - base) / base) * 100 : 0;
 }
 
+// Month-end prices for the last 3 years, normalised to a 0-100 comparison scale.
 function buildSeasonals(candles: CandleData[]): SeasonalSeries[] {
   const years = [...new Set(candles.map((c) => new Date(c.time * 1000).getUTCFullYear()))]
     .sort((a, b) => b - a)
@@ -534,6 +549,7 @@ function buildSeasonals(candles: CandleData[]): SeasonalSeries[] {
   });
 }
 
+// RSI over the last 14 closes mapped onto a buy/sell label.
 function technicalRating(candles: CandleData[]): { score: number; label: string } {
   const closes = candles.slice(-60).map((c) => c.close);
   if (closes.length < 15) return { score: 50, label: 'Neutral' };
@@ -658,6 +674,7 @@ interface SessionBuildResult {
   changePercent: number;
 }
 
+// Build a quote and its change from a price plus its reference close.
 function makeQuote(price: number | null, base: number | null, time: number | null): SessionQuote | null {
   if (price == null || !Number.isFinite(price)) return null;
   const reference = base ?? price;
@@ -836,6 +853,7 @@ function buildSession(input: SessionBuildInput): SessionBuildResult {
   return { session, lastPrice: displayPrice, change, changePercent };
 }
 
+/** Fetch (or simulate) candles and derive the headline quote plus session state. */
 export async function getMarketData(
   rawSymbol: string,
   timeframe: Timeframe,
@@ -910,6 +928,7 @@ export async function getMarketData(
   };
 }
 
+/** Lightweight poll of just the newest bar and previous close for live ticks. */
 export async function getLatestCandleTick(
   rawSymbol: string,
   timeframe: Timeframe,

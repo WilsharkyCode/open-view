@@ -21,6 +21,7 @@ const STYLES: Array<{ value: NonNullable<Drawing['lineStyle']>; label: string; d
   { value: 'dotted', label: 'Dotted line', dash: 'dotted' },
 ];
 
+// Build the inline border style used to preview a line's color, width and dash.
 function lineSample(color: string, width: number, dash: string) {
   return {
     borderTop: `${Math.max(1, Math.min(4, width))}px ${dash} ${color}`,
@@ -35,10 +36,12 @@ export default function DrawingSettingsBar({
   onDelete,
   onDeselect,
 }: DrawingSettingsBarProps) {
+  // Floating position and which color/width/style dropdown is currently open.
   const [position, setPosition] = useState(initialPosition ?? { x: 62, y: 60 });
   const [openMenu, setOpenMenu] = useState<'color' | 'width' | 'style' | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
 
+  // Close the open dropdown when the user clicks elsewhere.
   useEffect(() => {
     const closeOnOutside = (event: MouseEvent) => {
       if (barRef.current && !barRef.current.contains(event.target as Node)) {
@@ -49,6 +52,7 @@ export default function DrawingSettingsBar({
     return () => document.removeEventListener('mousedown', closeOnOutside);
   }, []);
 
+  // Drag the toolbar grip, clamping its position to the viewport.
   const startDrag = (event: React.PointerEvent<HTMLSpanElement>) => {
     event.preventDefault();
     const startX = event.clientX;
@@ -73,6 +77,7 @@ export default function DrawingSettingsBar({
 
   const patch = (changes: Partial<Drawing>) => onChange({ ...drawing, ...changes });
 
+  // Portals need a DOM, so render nothing during SSR.
   if (typeof document === 'undefined') return null;
 
   return createPortal(

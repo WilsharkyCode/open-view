@@ -1,5 +1,6 @@
 import { DrawingType } from '@/types/trading';
 
+/** Sections used to group tools in the drawing toolbar menu. */
 export type DrawingGroup =
   | 'lines'
   | 'channels'
@@ -9,6 +10,7 @@ export type DrawingGroup =
   | 'annotations'
   | 'positions';
 
+/** Static metadata describing how a drawing tool behaves. */
 export interface DrawingToolMeta {
   id: DrawingType;
   label: string;
@@ -72,10 +74,12 @@ export const DRAWING_TOOLS: DrawingToolMeta[] = [
   { id: 'shortPosition', label: 'Short position', group: 'positions', points: 3 },
 ];
 
+// Index for O(1) lookups during interaction, with a safe fallback for unknowns.
 const META_BY_ID = new Map<DrawingType, DrawingToolMeta>(
   DRAWING_TOOLS.map((tool) => [tool.id, tool])
 );
 
+/** Metadata for a tool, falling back to a generic two-click definition. */
 export function getDrawingToolMeta(type: DrawingType): DrawingToolMeta {
   return META_BY_ID.get(type) ?? { id: type, label: type, group: 'lines', points: 2 };
 }
@@ -84,6 +88,7 @@ export function getRequiredPoints(type: DrawingType): number {
   return getDrawingToolMeta(type).points;
 }
 
+/** Type guard: is this string a known, drawable tool id? */
 export function isDrawingType(tool: string): tool is DrawingType {
   return META_BY_ID.has(tool as DrawingType);
 }

@@ -7,16 +7,19 @@ import {
 } from '@/types/trading';
 import { formatPrice, getTimeframeSeconds } from '@/lib/symbols';
 
+/** A point in canvas pixel space. */
 export interface PixelPoint {
   x: number;
   y: number;
 }
 
+/** A straight line between two pixel-space points. */
 export interface PixelSegment {
   a: PixelPoint;
   b: PixelPoint;
 }
 
+/** Context and coordinate projections needed to render a drawing. */
 export interface DrawingRenderOptions {
   width: number;
   height: number;
@@ -28,12 +31,14 @@ export interface DrawingRenderOptions {
   timeframe?: Timeframe;
 }
 
+/** Screen-space segments, fills and draggable handles for one drawing. */
 export interface DrawingGeometry {
   segments: PixelSegment[];
   polygons: PixelPoint[][];
   anchors: PixelPoint[];
 }
 
+/** Human-readable elapsed time, e.g. `2h 15m`, used in measurement cards. */
 export function formatDuration(seconds: number): string {
   const abs = Math.abs(Math.round(seconds));
   if (abs < 60) return `${abs}s`;
@@ -51,6 +56,7 @@ export function formatDuration(seconds: number): string {
   return h > 0 ? `${d}d ${h}h` : `${d}d`;
 }
 
+/** Project a logical/price chart point onto the canvas, or null if off-scale. */
 export function pointToPixel(
   point: ChartPoint,
   logicalToX: (logical: number) => number | null,
@@ -64,6 +70,7 @@ export function pointToPixel(
   return { x, y };
 }
 
+// Convert a hex accent colour into an rgba() string with the given opacity.
 function withAlpha(hex: string, alpha: number): string {
   const clean = hex.replace('#', '');
   if (clean.length !== 6) return `rgba(41, 98, 255, ${alpha})`;
@@ -127,6 +134,7 @@ function lineYAtX(origin: PixelPoint, dir: PixelPoint, x: number): number {
   return origin.y + (dir.y / dir.x) * (x - origin.x);
 }
 
+// Endpoints of a fitted line plus the half-width of its channel band.
 interface RegressionLine {
   x1: number;
   y1: number;
@@ -135,6 +143,7 @@ interface RegressionLine {
   offset: number;
 }
 
+// Least-squares fit of closing prices across the drawing's logical span.
 function computeRegression(
   drawing: Drawing,
   opts: DrawingRenderOptions
@@ -439,6 +448,7 @@ export function getDrawingGeometry(
   return geometry;
 }
 
+/** Draw the circular drag handle shown on selected/preview drawings. */
 export function drawAnchorHandle(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -456,6 +466,7 @@ export function drawAnchorHandle(
   ctx.restore();
 }
 
+// Two-line measurement card, flipped to stay inside the visible canvas.
 function drawInfoCard(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -500,6 +511,7 @@ function drawInfoCard(
   ctx.restore();
 }
 
+// Price/percent/bars/duration readout for an info line, preferring real bar times.
 function measureDelta(
   drawing: Drawing,
   opts: DrawingRenderOptions
@@ -528,6 +540,7 @@ function measureDelta(
   };
 }
 
+/** Paint one drawing onto the overlay canvas with its labels and handles. */
 export function renderDrawing(
   ctx: CanvasRenderingContext2D,
   drawing: Drawing,
@@ -731,6 +744,7 @@ export function renderDrawing(
   ctx.restore();
 }
 
+/** Draw the shaded ruler box, arrow and price/time summary between two points. */
 export function renderRuler(
   ctx: CanvasRenderingContext2D,
   ruler: RulerMeasurement,
@@ -857,6 +871,7 @@ export function renderRuler(
   ctx.restore();
 }
 
+// Shortest distance from a point to a line segment (clamped projection).
 function distToSegment(
   px: number,
   py: number,
@@ -874,6 +889,7 @@ function distToSegment(
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
+/** Topmost drawing whose handle or stroke lies within `threshold` pixels. */
 export function hitTestDrawing(
   px: number,
   py: number,
@@ -902,6 +918,7 @@ export function hitTestDrawing(
   return null;
 }
 
+/** Rolling simple moving average using a running sum over `period` closes. */
 export function computeSMA(candles: CandleData[], period: number) {
   const result: { time: number; value: number }[] = [];
   let sum = 0;
@@ -915,6 +932,7 @@ export function computeSMA(candles: CandleData[], period: number) {
   return result;
 }
 
+/** Exponential moving average seeded with the first close. */
 export function computeEMA(candles: CandleData[], period: number) {
   const result: { time: number; value: number }[] = [];
   if (candles.length === 0) return result;

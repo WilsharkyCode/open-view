@@ -53,6 +53,7 @@ export const POPULAR_CATALOG: WatchlistItem[] = ([
   { symbol: 'US10Y', name: 'US 10-Year Treasury Yield', type: 'stock', exchange: 'US', logo: '%', logoColor: '#089981', category: 'Economy', group: 'economy' },
   ...EXTENDED_STOCKS,
   ...EXTENDED_CRYPTO,
+// Drop duplicate symbols pulled in from the extended catalogs.
 ] as WatchlistItem[]).filter((item, index, all) => all.findIndex((entry) => entry.symbol === item.symbol) === index);
 
 const KNOWN_CRYPTO_PREFIXES = [
@@ -61,10 +62,17 @@ const KNOWN_CRYPTO_PREFIXES = [
   'PEPE', 'SHIB', 'TON', 'TRX',
 ];
 
+/** Sanitize user input into the uppercase symbol form used throughout the app. */
 export function normalizeSymbol(raw: string): string {
   return raw.trim().toUpperCase().replace(/[^A-Z0-9.-]/g, '');
 }
 
+/** Exchange for a catalog ticker, used to build provider-specific URLs. */
+export function getSymbolExchange(symbol: string): string | null {
+  return POPULAR_CATALOG.find((item) => item.symbol === normalizeSymbol(symbol))?.exchange ?? null;
+}
+
+/** Infer the asset class from the catalog or symbol shape (FX/crypto suffixes). */
 export function detectAssetType(symbol: string, explicitType?: AssetType): AssetType {
   if (explicitType) return explicitType;
   const upper = symbol.toUpperCase();
@@ -102,6 +110,7 @@ export function getSymbolGroup(item: WatchlistItem): SymbolCategory {
   return 'stocks';
 }
 
+/** Normalize a pair symbol into the `BASEUSDT` form Binance expects. */
 export function formatCryptoSymbolForBinance(symbol: string): string {
   const upper = symbol.toUpperCase().replace('-', '');
   if (upper.endsWith('USDT') || upper.endsWith('USDC') || upper.endsWith('BUSD')) {
@@ -113,6 +122,7 @@ export function formatCryptoSymbolForBinance(symbol: string): string {
   return `${upper}USDT`;
 }
 
+/** Look up a catalog entry, or synthesize a minimal one for an unknown symbol. */
 export function resolveWatchlistEntry(rawSymbol: string, explicitType?: AssetType): WatchlistItem {
   const clean = normalizeSymbol(rawSymbol);
   const catalogMatch = POPULAR_CATALOG.find((item) => item.symbol === clean);
@@ -145,6 +155,7 @@ export function getTimeframeSeconds(tf: Timeframe): number {
   return TIMEFRAMES.find((t) => t.value === tf)?.seconds ?? 86400;
 }
 
+/** Precision-aware price label: more decimals for sub-dollar assets. */
 export function formatPrice(price: number): string {
   if (!Number.isFinite(price)) return '0.00';
   const abs = Math.abs(price);

@@ -15,6 +15,7 @@ export type Timeframe = '1m' | '5m' | '15m' | '1H' | '4H' | '1D' | '1W';
 
 export type ChartStyle = 'candles' | 'hollow' | 'line' | 'area';
 
+/** All tools offered by the drawing toolbar, including non-persisted helpers. */
 export type DrawingTool =
   | 'cursor'
   | 'ruler'
@@ -49,6 +50,7 @@ export type DrawingTool =
 /** Every tool that produces a persisted drawing (i.e. everything but the cursor and ruler). */
 export type DrawingType = Exclude<DrawingTool, 'cursor' | 'ruler'>;
 
+/** Watchlist / symbol-search entities persisted in localStorage. */
 export interface WatchlistItem {
   symbol: string;
   name: string;
@@ -101,6 +103,7 @@ export interface CandleData {
   volume: number;
 }
 
+/** Chart drawing primitives and the ruler measurement overlay. */
 export interface ChartPoint {
   logical: number;
   price: number;
@@ -128,6 +131,7 @@ export interface RulerMeasurement {
   p2: ChartPoint;
 }
 
+/** Shapes returned by the market-data layer, including live session detail. */
 export interface MarketResponse {
   symbol: string;
   type: AssetType;
@@ -226,6 +230,7 @@ export interface MarketSessionInfo {
   details: MarketDetails;
 }
 
+/** News, earnings and economic-calendar payloads for the info/events panels. */
 export interface NewsItem {
   id: string;
   title: string;
@@ -302,6 +307,7 @@ export interface MarketEventsResponse {
   earnings: EarningsReport[];
 }
 
+/** Crypto depth and recent-trade payloads for the order-book panel. */
 export interface OrderBookLevel {
   price: number;
   quantity: number;

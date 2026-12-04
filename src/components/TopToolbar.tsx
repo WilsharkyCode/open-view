@@ -73,6 +73,7 @@ function OpenViewMark() {
   );
 }
 
+/** Header bar: symbol search, timeframe/style controls, indicator menu, and feed status. */
 export default function TopToolbar({
   symbol,
   assetType,
@@ -104,13 +105,16 @@ export default function TopToolbar({
   onRefresh,
 }: TopToolbarProps) {
   const isUp = change >= 0;
+  // Menu open state, portal position, and refs to the button/menu elements.
   const [indicatorsOpen, setIndicatorsOpen] = useState(false);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
   const indicatorButtonRef = useRef<HTMLButtonElement | null>(null);
   const indicatorMenuRef = useRef<HTMLDivElement | null>(null);
 
+  // Badge count of the currently enabled overlays/oscillators.
   const activeIndicatorCount = [showVolume, showSMA20, showEMA50, showBB, showRSI].filter(Boolean).length;
 
+  // Anchor the dropdown to the button just before opening it.
   const toggleIndicators = () => {
     if (!indicatorsOpen) {
       const rect = indicatorButtonRef.current?.getBoundingClientRect();
@@ -146,6 +150,7 @@ export default function TopToolbar({
     };
   }, [indicatorsOpen]);
 
+  // Close the indicator menu on an outside click or Escape.
   useEffect(() => {
     if (!indicatorsOpen) return;
     const onPointerDown = (event: MouseEvent) => {

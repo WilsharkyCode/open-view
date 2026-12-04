@@ -24,6 +24,7 @@ export default function DrawingLayersPanel({
   onDelete,
   onClose,
 }: DrawingLayersPanelProps) {
+  // Portals need a DOM, so render nothing during SSR.
   if (typeof document === 'undefined') return null;
 
   return createPortal(

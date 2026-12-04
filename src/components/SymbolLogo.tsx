@@ -23,6 +23,7 @@ export default function SymbolLogo({
   size = 16,
   className = '',
 }: SymbolLogoProps) {
+  // Remember a failed remote load so we fall back to the inline glyph.
   const [failed, setFailed] = useState(false);
   const remoteUrl = type ? getLogoUrl(symbol, type) : null;
   const style = { width: size, height: size };
@@ -46,6 +47,7 @@ export default function SymbolLogo({
 
   const s = symbol.toUpperCase();
 
+  // Inline brand-like SVG marks for common tickers, so no network is needed.
   if (s === 'BTCUSDT' || s === 'BTC' || s === 'BTC.D') {
     return (
       <svg viewBox="0 0 24 24" style={style} className={`shrink-0 ${className}`} aria-hidden>
@@ -204,6 +206,7 @@ export default function SymbolLogo({
     );
   }
 
+  // Generic letter/badge fallback for symbols without a known mark.
   return (
     <span
       className={`flex shrink-0 items-center justify-center rounded-full font-bold leading-none text-white ${className}`}

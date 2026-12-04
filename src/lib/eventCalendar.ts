@@ -68,6 +68,7 @@ export function isCompanySymbol(symbol: string): boolean {
   return !NON_COMPANY_SYMBOLS.has(upper);
 }
 
+/** Map provider-specific impact strings (or numeric levels) onto our scale. */
 export function normalizeImpact(raw: unknown): EconomicImpact {
   if (typeof raw !== 'string') return 'low';
   switch (raw.trim().toLowerCase()) {
@@ -85,6 +86,7 @@ export function normalizeImpact(raw: unknown): EconomicImpact {
   }
 }
 
+/** Highest impact found in a set of events, or null for an empty set. */
 export function maxImpact(events: EconomicEvent[]): EconomicImpact | null {
   let best: EconomicImpact | null = null;
   for (const event of events) {
@@ -108,6 +110,7 @@ export function isRelevantEconomicEvent(event: EconomicEvent, assetType: AssetTy
   return (country === 'USD' && IMPACT_RANK[event.impact] >= 2) || IMPACT_RANK[event.impact] === 3;
 }
 
+/** Filters applied when narrowing a calendar to a time window and impact. */
 export interface EventWindow {
   /** Inclusive lower bound (unix seconds). */
   from?: number;
@@ -144,10 +147,12 @@ export function selectChartEconomicEvents(
   );
 }
 
+/** Future events in chronological order. */
 export function upcomingEvents(events: EconomicEvent[], nowSec: number): EconomicEvent[] {
   return events.filter((event) => event.time >= nowSec).sort((a, b) => a.time - b.time);
 }
 
+/** The first event that has not happened yet, or null. */
 export function nextEventAtOrAfter(
   events: EconomicEvent[],
   nowSec: number
@@ -155,6 +160,7 @@ export function nextEventAtOrAfter(
   return upcomingEvents(events, nowSec)[0] ?? null;
 }
 
+/** How many events fall within the next `horizonSec` seconds. */
 export function countEventsInHorizon(
   events: EconomicEvent[],
   nowSec: number,
@@ -163,6 +169,7 @@ export function countEventsInHorizon(
   return events.filter((event) => event.time >= nowSec && event.time <= nowSec + horizonSec).length;
 }
 
+// Fall back to UTC when a caller supplies an unsupported IANA timezone.
 function safeLocaleOptions(options: Intl.DateTimeFormatOptions, timeZone?: string) {
   try {
     return new Intl.DateTimeFormat('en-US', timeZone ? { ...options, timeZone } : options);

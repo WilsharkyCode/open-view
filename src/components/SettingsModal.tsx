@@ -16,6 +16,7 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
+// Segmented-button option used for each string-valued appearance setting.
 function Option<T extends string>({
   label,
   value,
@@ -50,6 +51,7 @@ export default function SettingsModal({
   onChange,
   onClose,
 }: SettingsModalProps) {
+  // Close the modal on Escape while it is open.
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
@@ -61,6 +63,7 @@ export default function SettingsModal({
 
   if (!open) return null;
 
+  // Immutable updater for a single settings key.
   const set = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) =>
     onChange((prev) => ({ ...prev, [key]: value }));
 

@@ -233,6 +233,7 @@ const GLYPHS: Record<DrawingType, React.ReactNode> = {
   ),
 };
 
+// Render the inline SVG glyph for a drawing tool.
 function ToolGlyph({ type }: { type: DrawingType }) {
   return (
     <svg
@@ -250,6 +251,7 @@ function ToolGlyph({ type }: { type: DrawingType }) {
   );
 }
 
+/** Vertical tool rail for selecting drawing tools and toggling drawing options. */
 export default function DrawingToolbar({
   activeTool,
   drawingsCount,
@@ -268,6 +270,7 @@ export default function DrawingToolbar({
   onDeleteSelected,
   onClearAll,
 }: DrawingToolbarProps) {
+  // Tool-menu state plus a ref used for outside-click dismissal.
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const activeIsDrawing = isDrawingType(activeTool);
@@ -296,6 +299,7 @@ export default function DrawingToolbar({
   // Reflect keyboard tool switches in the menu button state
   const railHighlighted = activeIsDrawing || menuOpen;
 
+  // Build a single rail button with active-state styling.
   const railButton = (
     id: DrawingTool,
     label: string,
@@ -324,7 +328,7 @@ export default function DrawingToolbar({
   };
 
   return (
-    <aside className="relative flex w-12 shrink-0 flex-col items-center justify-between border-r border-[#2a2e39] bg-[#131722] py-2 select-none">
+    <aside className="relative flex w-12 shrink-0 flex-col items-center justify-start gap-2 border-r border-[#2a2e39] bg-[#131722] py-2 select-none">
       <div className="flex flex-col items-center gap-1">
         {railButton('cursor', 'Crosshair / Pan', 'Esc', <Crosshair className="h-4 w-4" />)}
         {railButton('ruler', 'Ruler (Measure A to B)', 'R', <Ruler className="h-4 w-4" />)}
@@ -352,6 +356,7 @@ export default function DrawingToolbar({
               onContextMenu={(e) => e.preventDefault()}
             >
               {GROUPS.map((group, groupIndex) => {
+                // Skip empty groups so the menu shows no blank sections.
                 const tools = DRAWING_TOOLS.filter((tool) => tool.group === group);
                 if (tools.length === 0) return null;
 

@@ -69,6 +69,7 @@ const DEFAULT_SIDEBAR_WIDTH = 320;
 const MIN_SIDEBAR_WIDTH = 260;
 const MAX_SIDEBAR_WIDTH = 560;
 
+// Clamp the sidebar so the chart keeps a minimum usable width on narrow screens.
 function maxSidebarWidth(): number {
   if (typeof window === 'undefined') return MAX_SIDEBAR_WIDTH;
   return Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, window.innerWidth - 260));
@@ -90,12 +91,14 @@ function readStored(key: string, legacyKey: string): string | null {
 }
 
 export default function HomePage() {
+  // Watchlist state; skipWatchlistSyncRef suppresses the sync effect when switching/creating lists so their items aren't written back to the list just left.
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>(DEFAULT_WATCHLIST);
   const [watchlists, setWatchlists] = useState<NamedWatchlist[]>([]);
   const [activeWatchlistId, setActiveWatchlistId] = useState('default');
   const skipWatchlistSyncRef = useRef(false);
   const [watchlistLoaded, setWatchlistLoaded] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
+  // Gates persistence until the saved width has been restored (avoids writing the default first).
   const sidebarRestoredRef = useRef(false);
 
   const [activeSymbol, setActiveSymbol] = useState<string>('AAPL');
@@ -103,6 +106,7 @@ export default function HomePage() {
   const [timeframe, setTimeframe] = useState<Timeframe>('1D');
   const [chartStyle, setChartStyle] = useState<ChartStyle>('candles');
 
+  // Overlay indicator toggles; indicatorsRestoredRef gates persistence until saved values load.
   const [showVolume, setShowVolume] = useState(true);
   const [showSMA20, setShowSMA20] = useState(false);
   const [showEMA50, setShowEMA50] = useState(false);
@@ -110,6 +114,7 @@ export default function HomePage() {
   const [showRSI, setShowRSI] = useState(false);
   const indicatorsRestoredRef = useRef(false);
 
+  // Drawing state: per-symbol/timeframe maps plus ref-backed undo/redo and action callbacks for keyboard shortcuts.
   const [activeTool, setActiveTool] = useState<DrawingTool>('cursor');
   // New drawings start blue; per-drawing colors are set from the selection bar.
   const drawColor = '#2962ff';
@@ -128,6 +133,7 @@ export default function HomePage() {
   const redoActionRef = useRef<() => void>(() => {});
   const deleteSelectedRef = useRef<() => void>(() => {});
 
+  // Chart data and live-price state; prevCloseRef anchors change math and the history refs keep paginated loads from mixing symbols/timeframes.
   const [candles, setCandles] = useState<CandleData[]>([]);
   const [extendedLine, setExtendedLine] = useState<ExtendedPoint[]>([]);
   const [session, setSession] = useState<MarketSessionInfo | null>(null);
@@ -149,6 +155,7 @@ export default function HomePage() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const settingsRestoredRef = useRef(false);
+  // Alerts and paper positions; tradingRestoredRef prevents overwriting storage with empty defaults before restore.
   const [alerts, setAlerts] = useState<PriceAlert[]>([]);
   const [positions, setPositions] = useState<PaperPosition[]>([]);
   const [alertToast, setAlertToast] = useState<string | null>(null);
@@ -160,8 +167,10 @@ export default function HomePage() {
   const [eventsError, setEventsError] = useState<string | null>(null);
   const [eventsOpen, setEventsOpen] = useState(false);
   const [showEventMarkers, setShowEventMarkers] = useState(true);
+  // Monotonic id so a slow events response can't overwrite data for a newer symbol/type.
   const eventsRequestRef = useRef(0);
 
+  // Drawings are keyed by symbol alone (shared) or by symbol + timeframe, per the preference.
   const drawingKey = shareDrawingsAcrossTimeframes ? activeSymbol : `${activeSymbol}:${timeframe}`;
   const currentDrawings = drawingsMap[drawingKey] ?? [];
   const selectedDrawing =
@@ -326,6 +335,7 @@ export default function HomePage() {
     );
   }, [watchlist, watchlistLoaded, activeWatchlistId]);
 
+  // Persist named lists and the active selection once the watchlist has loaded.
   useEffect(() => {
     if (!watchlistLoaded || watchlists.length === 0) return;
     try {
@@ -368,6 +378,7 @@ export default function HomePage() {
     return () => cancelAnimationFrame(frame);
   }, []);
 
+  // Persist drawing preferences once they have been restored.
   useEffect(() => {
     try {
       localStorage.setItem(
@@ -466,6 +477,7 @@ export default function HomePage() {
     return () => cancelAnimationFrame(frame);
   }, []);
 
+  // Apply appearance settings to the document root whenever they change.
   useEffect(() => {
     applySettings(settings);
   }, [settings]);
@@ -479,6 +491,7 @@ export default function HomePage() {
     }
   }, [settings]);
 
+  // Pointer-driven resize: drag listeners live on window and are removed on release.
   const startSidebarResize = (event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     const startX = event.clientX;
@@ -586,6 +599,7 @@ export default function HomePage() {
     }
   }, [activeSymbol, activeType, timeframe, drawingKey, hasMoreHistory]);
 
+  // Reload chart data on symbol/timeframe changes; `cancelled` discards responses from a stale selection.
   useEffect(() => {
     let cancelled = false;
     async function load() {
@@ -663,6 +677,7 @@ export default function HomePage() {
     }
   }, [activeSymbol, activeType]);
 
+  // Load events immediately and refresh them every 5 minutes for the active symbol/type.
   useEffect(() => {
     loadEvents();
     const timer = window.setInterval(loadEvents, 5 * 60 * 1000);
@@ -681,6 +696,7 @@ export default function HomePage() {
     return () => cancelAnimationFrame(frame);
   }, []);
 
+  // Persist the event-marker visibility preference.
   useEffect(() => {
     try {
       localStorage.setItem(EVENT_MARKERS_KEY, showEventMarkers ? '1' : '0');
@@ -928,6 +944,7 @@ export default function HomePage() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [drawingKey, selectedDrawingId]);
 
+  // Reset history paging guards when the chart switches symbols so stale bars aren't prepended.
   const handleSelectSymbol = (item: WatchlistItem) => {
     historyGenerationRef.current++;
     historyLoadingRef.current = false;
@@ -973,6 +990,7 @@ export default function HomePage() {
     });
   }, []);
 
+  // Named-list management; skipWatchlistSyncRef keeps the sync effect from writing the newly shown items into the list we just left.
   const handleSwitchWatchlist = (id: string) => {
     const target = watchlists.find((list) => list.id === id);
     if (!target || id === activeWatchlistId) return;
@@ -1055,6 +1073,7 @@ export default function HomePage() {
     });
   };
 
+  // Snapshot drawings onto the undo stack (capped at 60) and clear the redo stack.
   const recordDrawingHistory = (map: Record<string, Drawing[]>) => {
     const past = drawingHistoryRef.current.past;
     past.push(map);
@@ -1101,6 +1120,7 @@ export default function HomePage() {
     setSelectedDrawingId(null);
   }, []);
 
+  // Undo/redo move snapshots between the past and future stacks.
   const handleUndoDrawing = useCallback(() => {
     const { past, future } = drawingHistoryRef.current;
     const previous = past.pop();
@@ -1160,6 +1180,7 @@ export default function HomePage() {
     [drawingKey, selectedDrawingId]
   );
 
+  // Keep ref-backed action callbacks current so global keyboard shortcuts hit the latest handlers.
   useEffect(() => {
     undoActionRef.current = handleUndoDrawing;
     redoActionRef.current = handleRedoDrawing;
@@ -1212,6 +1233,7 @@ export default function HomePage() {
     }
   }, [positions]);
 
+  // Merge watchlist quotes with the active symbol's live price for alert/position evaluation.
   const priceLookup = useMemo(() => {
     const map: Record<string, number> = {};
     for (const item of watchlist) {
@@ -1255,12 +1277,14 @@ export default function HomePage() {
     }
   }, [alerts, priceLookup]);
 
+  // Auto-dismiss an alert toast after 6 seconds.
   useEffect(() => {
     if (!alertToast) return;
     const timer = window.setTimeout(() => setAlertToast(null), 6000);
     return () => window.clearTimeout(timer);
   }, [alertToast]);
 
+  // Create an alert, inferring its direction when omitted and requesting notification permission once.
   const handleCreateAlert = useCallback(
     (symbol: string, price: number, direction?: 'above' | 'below') => {
       const current = priceLookup[symbol] ?? price;
@@ -1317,6 +1341,7 @@ export default function HomePage() {
     [positions, activeSymbol]
   );
 
+  // Count only untriggered alerts per symbol for watchlist badges.
   const alertCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     for (const a of alerts) {
@@ -1332,6 +1357,7 @@ export default function HomePage() {
       ? eventsData
       : null;
 
+  // Count notable economic and earnings events in the next 7 days for the toolbar badge.
   const upcomingEventCount = useMemo(() => {
     if (!activeEvents) return 0;
     const horizon = 7 * 86_400;

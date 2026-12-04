@@ -53,6 +53,7 @@ import { formatPrice } from '@/lib/symbols';
 import { ThemeMode } from '@/lib/settings';
 import ChartEventsLayer from '@/components/ChartEventsLayer';
 
+// Resolve the active theme to the colors used by the chart grid, candles and crosshair.
 function getChartPalette(theme: ThemeMode) {
   if (theme === 'cyberdeck') {
     return {
@@ -166,6 +167,8 @@ interface TradingChartProps {
   onQuickOrder?: (side: 'long' | 'short', price: number) => void;
 }
 
+/** Main chart shell: connects lightweight-charts to a canvas drawing overlay,
+ *  live ticks, history paging, and chart interaction handlers. */
 export default function TradingChart({
   symbol,
   timeframe,
@@ -205,12 +208,14 @@ export default function TradingChart({
   onCreateAlert,
   onQuickOrder,
 }: TradingChartProps) {
+  // DOM refs for the chart and overlay; chartApi state enables the event layer.
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const chartContainerRef = useRef<HTMLDivElement | null>(null);
   const overlayWrapRef = useRef<HTMLDivElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [chartApi, setChartApi] = useState<IChartApi | null>(null);
 
+  // Series handles kept in refs so redraw callbacks never read stale values.
   const chartRef = useRef<IChartApi | null>(null);
   const mainSeriesRef = useRef<ISeriesApi<SeriesType> | null>(null);
   const volumeSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null);
@@ -315,6 +320,7 @@ export default function TradingChart({
     };
   }, [drawings, selectedDrawingId, activeTool, drawColor, candles, timeframe, symbol, magnetEnabled, drawingsVisible]);
 
+  // Repaint the drawing overlay in device pixels; live values come from refs.
   const redrawOverlay = useCallback(() => {
     const canvas = overlayCanvasRef.current;
     const chart = chartRef.current;
@@ -490,6 +496,29 @@ export default function TradingChart({
     }
   }, []);
 
+  // The RSI readout lives in an HTML overlay, so it must follow the RSI pane
+  // whenever the chart is resized or the pane divider is dragged.
+  const updateRsiOverlay = useCallback(() => {
+    const wrapEl = wrapperRef.current;
+    const chart = chartRef.current;
+    const series = rsiSeriesRef.current;
+    if (!wrapEl || !chart || !series) return;
+
+    const paneEl = chart.panes()[1]?.getHTMLElement();
+    const y70 = series.priceToCoordinate(70);
+    const y30 = series.priceToCoordinate(30);
+    if (!paneEl || y70 === null || y30 === null) return;
+
+    const wrapRect = wrapEl.getBoundingClientRect();
+    const paneRect = paneEl.getBoundingClientRect();
+    const top = paneRect.top - wrapRect.top;
+    setRsiOverlay((prev) =>
+      prev && prev.top === top && prev.y70 === y70 && prev.y30 === y30
+        ? prev
+        : { top, y70, y30 }
+    );
+  }, []);
+
   // Reset draft anchor & pinned ruler when switching tools
   const prevScopeRef = useRef({ symbol, timeframe });
 
@@ -504,7 +533,6 @@ export default function TradingChart({
     if (scopeChanged || (activeTool !== 'ruler' && activeTool !== 'cursor')) {
       pinnedRulerRef.current = null;
     }
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- local draft reset on scope change
     setDraft(null);
     redrawOverlay();
   }, [activeTool, symbol, timeframe, redrawOverlay]);
@@ -572,14 +600,17 @@ export default function TradingChart({
     const chartReadyFrame = requestAnimationFrame(() => setChartApi(chart));
 
     let redrawFrame = 0;
+    // Coalesce redraw requests into at most one animation frame per tick.
     const scheduleOverlayRedraw = () => {
       if (redrawFrame) return;
       redrawFrame = requestAnimationFrame(() => {
         redrawFrame = 0;
         redrawOverlay();
+        updateRsiOverlay();
       });
     };
 
+    // Page in older history when the view nears the start of loaded data.
     const handleVisibleRange = () => {
       scheduleOverlayRedraw();
       const range = chart.timeScale().getVisibleLogicalRange();
@@ -590,6 +621,7 @@ export default function TradingChart({
     };
     chart.timeScale().subscribeVisibleLogicalRangeChange(handleVisibleRange);
 
+    // Track the hovered bar and its RSI value for the legend readouts.
     chart.subscribeCrosshairMove((param) => {
       // The overlay (drawings + band fill) has to follow price-scale changes
       // too; lightweight-charts has no event for vertical axis stretching.
@@ -606,6 +638,7 @@ export default function TradingChart({
       setHoveredRsi(rsiByTimeRef.current.get(t) ?? null);
     });
 
+    // Resize the chart with its container and repaint the overlay.
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const { width, height } = entry.contentRect;
@@ -641,13 +674,14 @@ export default function TradingChart({
       for (const series of extendedSeriesRefs.current) chart.removeSeries(series);
       extendedSeriesRefs.current = [];
     };
-  }, [redrawOverlay, theme, fontStack]);
+  }, [redrawOverlay, updateRsiOverlay, theme, fontStack]);
 
   // Sync series & data whenever candles, style, or indicators change
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
 
+    // Remember the view and detect prepended history before rebuilding series.
     const rangeBefore = chart.timeScale().getVisibleLogicalRange();
     const previousData = lastDataRef.current;
     const prepended =
@@ -821,6 +855,7 @@ export default function TradingChart({
     // Bollinger Bands (20, 2)
     if (showBB && candles.length >= 20) {
       const bands = computeBollingerBands(candles, 20, 2);
+      // Add one Bollinger line series without a price line or last-value label.
       const addBand = (
         data: { time: number; value: number }[],
         color: string,
@@ -864,7 +899,6 @@ export default function TradingChart({
         scaleMargins: { top: 0.12, bottom: 0.12 },
         ticksVisible: false,
         borderVisible: false,
-        visible: false,
       });
       const rsiValues = computeRSI(candles, 14);
       const rsiMap = new Map<number, number>();
@@ -903,19 +937,7 @@ export default function TradingChart({
 
       requestAnimationFrame(() => {
         setLatestRsi(lastVal);
-        const wrapEl = wrapperRef.current;
-        const paneEl = chart.panes()[1]?.getHTMLElement();
-        const y70 = rsiSeries.priceToCoordinate(70);
-        const y30 = rsiSeries.priceToCoordinate(30);
-        if (wrapEl && paneEl && y70 !== null && y30 !== null) {
-          const wrapRect = wrapEl.getBoundingClientRect();
-          const paneRect = paneEl.getBoundingClientRect();
-          setRsiOverlay({
-            top: paneRect.top - wrapRect.top,
-            y70,
-            y30,
-          });
-        }
+        updateRsiOverlay();
       });
     } else {
       rsiByTimeRef.current = new Map();
@@ -973,7 +995,7 @@ export default function TradingChart({
       timeframe,
     };
     requestAnimationFrame(redrawOverlay);
-  }, [candles, extendedLine, chartStyle, showVolume, showSMA20, showEMA50, showBB, showRSI, preMarketPrice, postMarketPrice, marketState, symbol, timeframe, theme, fontStack, redrawOverlay]);
+  }, [candles, extendedLine, chartStyle, showVolume, showSMA20, showEMA50, showBB, showRSI, preMarketPrice, postMarketPrice, marketState, symbol, timeframe, theme, fontStack, redrawOverlay, updateRsiOverlay]);
 
   // Apply real-time tick updates smoothly without resetting zoom/pan
   useEffect(() => {
@@ -1087,6 +1109,7 @@ export default function TradingChart({
 
     let snappedLogical = Number(logical);
     let snappedPrice = Number(price);
+    // Magnet mode snaps to the nearest OHLC price of the closest bar.
     if (stateRef.current.magnetEnabled) {
       const idx = Math.round(logical);
       const bar = stateRef.current.candles[idx];
@@ -1123,6 +1146,7 @@ export default function TradingChart({
     [clientToChartPoint]
   );
 
+  // Clear an unfinished shape and repaint.
   const cancelDraft = useCallback(() => {
     draftRef.current = null;
     hoverPointRef.current = null;
@@ -1130,6 +1154,7 @@ export default function TradingChart({
     redrawOverlay();
   }, [redrawOverlay]);
 
+  // Place anchors on click; commit the drawing once the required point count is met.
   const handleOverlayMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return;
     const pt = eventToChartPoint(e);
@@ -1187,6 +1212,7 @@ export default function TradingChart({
     redrawOverlay();
   };
 
+  // Track the rubber-band endpoint while a shape is being placed.
   const handleOverlayMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!draftRef.current) return;
     const pt = eventToChartPoint(e);
@@ -1246,6 +1272,7 @@ export default function TradingChart({
     }
   };
 
+  // Rebuild alert and paper-position price lines when those collections change.
   useEffect(() => {
     const series = mainSeriesRef.current;
     if (!series) return;
@@ -1329,6 +1356,7 @@ export default function TradingChart({
     mouseDownPosRef.current = { x: e.clientX, y: e.clientY };
   };
 
+  // Treat a near-stationary press as a click and hit-test the drawings.
   const handleWrapperMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
     if (activeTool !== 'cursor' || !mouseDownPosRef.current) return;
     const dx = Math.abs(e.clientX - mouseDownPosRef.current.x);
@@ -1368,6 +1396,7 @@ export default function TradingChart({
     const wrap = wrapperRef.current;
     if (!wrap) return;
 
+    // Find the nearest unlocked handle, preferring the selected drawing.
     const findAnchor = (px: number, py: number) => {
       const opts = getRenderOpts();
       if (!opts) return null;
@@ -1390,6 +1419,7 @@ export default function TradingChart({
       return null;
     };
 
+    // Begin an anchor/body drag and consume the event so the chart cannot pan.
     const onDownCapture = (e: MouseEvent) => {
       if (e.button !== 0) return;
       if (stateRef.current.activeTool !== 'cursor') return;
@@ -1443,6 +1473,7 @@ export default function TradingChart({
       onSelectDrawing(drawing.id);
     };
 
+    // Apply the pointer delta to the dragged drawing's points.
     const onMoveCapture = (e: MouseEvent) => {
       const session = dragSessionRef.current;
       if (!session) return;
@@ -1489,6 +1520,7 @@ export default function TradingChart({
 
   // Freehand tools (brush / highlighter) collect a polyline while dragging.
   useEffect(() => {
+    // Sample the stroke while dragging, capping the polyline length.
     const onMove = (event: MouseEvent) => {
       const stroke = freehandRef.current;
       if (!stroke) return;
@@ -1502,6 +1534,7 @@ export default function TradingChart({
       if (stroke.points.length > 400) stroke.points.shift();
       redrawOverlay();
     };
+    // Commit the stroke as a drawing when the pointer is released.
     const onUp = () => {
       const stroke = freehandRef.current;
       if (!stroke) return;
@@ -1526,10 +1559,12 @@ export default function TradingChart({
     };
   }, [clientToChartPoint, drawColor, onAddDrawing, onToolComplete, redrawOverlay]);
 
+  // Legend follows the hovered bar, falling back to the latest candle.
   const latestBar = liveCandle ?? candles[candles.length - 1] ?? null;
   const displayBar = hoveredBar ?? latestBar;
   const isBarUp = displayBar ? displayBar.close >= displayBar.open : true;
 
+  // Hint text for the active tool or the current selection.
   const toolHint =
     activeTool === 'ruler'
       ? draftCount > 0

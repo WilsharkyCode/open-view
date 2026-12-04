@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getMarketData } from '@/lib/marketData';
 
+/** Batch quote lookup for watchlist symbols (capped at 40) using daily market data. */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const raw = searchParams.get('symbols') || '';

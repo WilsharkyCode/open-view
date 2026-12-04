@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 
+// Site-wide metadata used by Next.js for the document title and description.
 export const metadata: Metadata = {
   title: "OpenView — Stocks & Crypto Charting",
   description:

@@ -38,6 +38,7 @@ interface WatchlistPanelProps {
   alertCounts?: Record<string, number>;
 }
 
+/** Watchlist sidebar with filters, named lists, drag reordering and quote flashes. */
 export default function WatchlistPanel({
   items,
   activeSymbol,
@@ -58,10 +59,12 @@ export default function WatchlistPanel({
   onAddAlert,
   alertCounts = {},
 }: WatchlistPanelProps) {
+  // Filter tab and named-list menu / import UI state.
   const [filter, setFilter] = useState<'all' | AssetType>('all');
   const [listMenuOpen, setListMenuOpen] = useState(false);
   const [newListName, setNewListName] = useState('');
   const importRef = useRef<HTMLInputElement | null>(null);
+  // Track price changes so affected rows can flash green or red briefly.
   const [flashes, setFlashes] = useState<Record<string, 'up' | 'down'>>({});
   const prevPricesRef = useRef<Record<string, number>>({});
   const flashTimersRef = useRef<Record<string, number>>({});
@@ -93,6 +96,7 @@ export default function WatchlistPanel({
     [items]
   );
 
+  // Clear drag state and its mirror refs after a drop or cancelled drag.
   const resetDragState = useCallback(() => {
     dragSymbolRef.current = null;
     dropRef.current = null;
@@ -115,6 +119,7 @@ export default function WatchlistPanel({
     []
   );
 
+  // Reorder using full-list indices, then clear all drag state.
   const moveDraggedItem = useCallback(
     (fromIdx: number, toIdx: number) => {
       if (fromIdx !== toIdx) onReorderItems(fromIdx, toIdx);
@@ -123,6 +128,7 @@ export default function WatchlistPanel({
     [onReorderItems, resetDragState]
   );
 
+  // Seed both state and ref so drag handlers see the symbol before re-render.
   const handleDragStart = useCallback(
     (e: React.DragEvent<HTMLDivElement>, symbol: string) => {
       dragSymbolRef.current = symbol;
@@ -136,6 +142,7 @@ export default function WatchlistPanel({
     []
   );
 
+  // Show an above/below insertion marker based on cursor position in the row.
   const handleDragOver = useCallback(
     (e: React.DragEvent<HTMLDivElement>, symbol: string) => {
       const dragged = dragSymbolRef.current;
@@ -163,6 +170,7 @@ export default function WatchlistPanel({
     []
   );
 
+  // Hide the insertion marker when the cursor leaves the hovered row.
   const handleDragLeave = useCallback(
     (e: React.DragEvent<HTMLDivElement>, symbol: string) => {
       // Ignore moves between children of the same row.
@@ -175,6 +183,7 @@ export default function WatchlistPanel({
     []
   );
 
+  // Convert the insertion marker into a reorder on the full item list.
   const handleDrop = useCallback(
     (e: React.DragEvent<HTMLDivElement>, targetSymbol: string) => {
       e.preventDefault();
@@ -208,6 +217,7 @@ export default function WatchlistPanel({
     []
   );
 
+  // Dropping in the empty area moves the row after the last visible item.
   const handleListDrop = useCallback(
     (e: React.DragEvent<HTMLDivElement>) => {
       e.preventDefault();
@@ -225,6 +235,7 @@ export default function WatchlistPanel({
     [filteredItems, getFullIndex, moveDraggedItem, resetDragState, resolveDropIndex]
   );
 
+  // Hide the end-of-list indicator when leaving the container.
   const handleListDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget as Node)) return;
     dropRef.current = null;
@@ -272,6 +283,7 @@ export default function WatchlistPanel({
     return () => cancelAnimationFrame(frame);
   }, [items]);
 
+  // Cancel pending flash timers on unmount.
   useEffect(() => {
     const timers = flashTimersRef.current;
     return () => {
@@ -445,7 +457,7 @@ export default function WatchlistPanel({
 
       {/* Watchlist Items */}
       <div
-        className="flex-1 overflow-y-auto"
+        className="ov-hover-scroll flex-1 overflow-y-auto"
         onDragOver={handleListDragOver}
         onDragLeave={handleListDragLeave}
         onDrop={handleListDrop}

@@ -62,6 +62,7 @@ const IMPACT_FILTER_LABELS: Record<ImpactFilter, string> = {
   all: 'All impacts',
 };
 
+// Short local clock label used by the calendar's "as of" indicator.
 function formatClock(now: number): string {
   return new Date(now * 1000).toLocaleTimeString('en-GB', {
     hour: '2-digit',
@@ -69,6 +70,7 @@ function formatClock(now: number): string {
   });
 }
 
+// Colored dot representing an economic event's impact level.
 function impactDot(impact: EconomicEvent['impact']) {
   return (
     <span
@@ -92,12 +94,14 @@ export default function EventsCalendarModal({
   onRefresh,
   onClose,
 }: EventsCalendarModalProps) {
+  // Filters for event time range and minimum impact level.
   const [range, setRange] = useState<RangeFilter>('upcoming');
   const [impact, setImpact] = useState<ImpactFilter>('medium');
   // Filled in on open (and refreshed every 30s) so the server prerender never
   // reads the clock — Next 16 rejects `Date.now()` during prerendering.
   const [now, setNow] = useState(0);
 
+  // Advance the clock and wire Escape-to-close while the modal is open.
   useEffect(() => {
     if (!open) return;
     const frame = requestAnimationFrame(() => setNow(Math.floor(Date.now() / 1000)));
@@ -115,6 +119,7 @@ export default function EventsCalendarModal({
 
   const isCryptoSymbol = assetType === 'crypto';
   const isStock = assetType === 'stock';
+  // Split the response into macro events and earnings lists.
   const events = useMemo(() => data?.economic ?? [], [data]);
   const earnings = useMemo(() => data?.earnings ?? [], [data]);
 
@@ -123,6 +128,7 @@ export default function EventsCalendarModal({
     () => events.filter((event) => IMPACT_RANK[event.impact] >= minImpact),
     [events, minImpact]
   );
+  // Apply impact/range filters, then sort chronologically (newest first for past).
   const visibleEvents = useMemo(() => {
     return impactEvents
       .filter((event) => {
@@ -135,9 +141,11 @@ export default function EventsCalendarModal({
       );
   }, [impactEvents, now, range]);
 
+  // Group filtered events into day sections for rendering.
   const dayGroups = useMemo(() => groupByDay(visibleEvents, now), [visibleEvents, now]);
   const nextEvent = nextEventAtOrAfter(impactEvents, now);
   const nextEarnings = nextEarningsReport(earnings, now);
+  // Most recent released earnings report that has an actual EPS.
   const latestReport = useMemo(
     () =>
       [...earnings]
@@ -148,6 +156,7 @@ export default function EventsCalendarModal({
 
   const next24h = countEventsInHorizon(impactEvents, now, 86_400);
   const next7d = countEventsInHorizon(impactEvents, now, 7 * 86_400);
+  // Label the calendar/earnings data as live, partially simulated, or fallback.
   const sourceLabel = !data
     ? 'Loading…'
     : data.economicSource === 'live'
@@ -434,6 +443,7 @@ export default function EventsCalendarModal({
   );
 }
 
+// One economic event row with time, impact and actual/forecast/prior figures.
 function EventRow({ event, now }: { event: EconomicEvent; now: number }) {
   return (
     <div className="grid grid-cols-[66px_1fr_168px] items-center gap-2 px-1 py-1.5 hover:bg-[#1a1f2b]">
@@ -472,6 +482,7 @@ function EventRow({ event, now }: { event: EconomicEvent; now: number }) {
   );
 }
 
+// Earnings summary showing the next call and the latest reported numbers.
 function EarningsSection({
   symbol,
   next,

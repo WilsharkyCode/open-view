@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getMarketStats } from '@/lib/marketData';
 import { AssetType } from '@/types/trading';
 
+/** Return long-range statistics for a symbol, independent of the chart timeframe. */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const symbol = searchParams.get('symbol') || 'AAPL';

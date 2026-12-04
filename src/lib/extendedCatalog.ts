@@ -143,12 +143,14 @@ const CRYPTO_COLORS: Record<string, string> = {
   ENAUSDT: '#c7f969', LTCUSDT: '#345d9d', DOTUSDT: '#e6007a', UNIUSDT: '#ff007a',
 };
 
+// Short badge label derived from the coin part of a Binance pair.
 function cryptoMark(symbol: string): string {
   const base = symbol.replace(/USDT$/, '');
   if (base.length <= 4) return base;
   return base.slice(0, 3);
 }
 
+/** Catalog entries generated from the compact US equity rows. */
 export const EXTENDED_STOCKS: WatchlistItem[] = US_STOCKS.map(([symbol, name, exchange]) => ({
   symbol,
   name,
@@ -158,6 +160,7 @@ export const EXTENDED_STOCKS: WatchlistItem[] = US_STOCKS.map(([symbol, name, ex
   logoColor: '#2962ff',
 }));
 
+/** Catalog entries generated from Binance pairs, including brand colours. */
 export const EXTENDED_CRYPTO: WatchlistItem[] = CRYPTO_PAIRS.map(([symbol, name]) => ({
   symbol,
   name,

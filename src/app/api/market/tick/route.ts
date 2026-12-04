@@ -4,6 +4,7 @@ import { AssetType, Timeframe } from '@/types/trading';
 
 const VALID_TIMEFRAMES: Timeframe[] = ['1m', '5m', '15m', '1H', '4H', '1D', '1W'];
 
+/** Return the latest live/simulated candle tick, or { tick: null } when unavailable. */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const symbol = searchParams.get('symbol') || 'AAPL';

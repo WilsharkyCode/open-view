@@ -21,6 +21,7 @@ import {
   buildSimulatedEarnings,
   buildSimulatedEconomicEvents,
   parseForexFactoryCalendar,
+  parseGoogleEarnings,
   parseYahooEarnings,
 } from '@/lib/marketEvents';
 import { EconomicEvent, EarningsReport } from '@/types/trading';
@@ -293,6 +294,63 @@ describe('marketEvents', () => {
     expect(upcoming?.quarter).toBe('Q4 2026');
     expect(upcoming?.epsEstimate).toBe(3.1);
     expect(upcoming?.revenueEstimate).toBe(120_000_000_000);
+  });
+
+  it('prefers earningsChart data with real report dates and surprises', () => {
+    const payload = {
+      quoteSummary: {
+        result: [
+          {
+            calendarEvents: { earnings: { earningsDate: [{ raw: 1_798_000_000 }] } },
+            earnings: {
+              earningsChart: {
+                quarterly: [
+                  {
+                    date: '3Q2026',
+                    calendarQuarter: '3Q2026',
+                    actual: { raw: 2.68 },
+                    estimate: { raw: 2.47 },
+                    surprisePct: '8.36',
+                    periodEndDate: { raw: 1_790_000_000 },
+                    reportedDate: { raw: 1_793_000_000 },
+                  },
+                ],
+              },
+              financialsChart: {
+                quarterly: [{ date: '3Q2026', revenue: { raw: 115_840_000_000 } }],
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const reports = parseYahooEarnings('NVDA', payload, now);
+    const reported = reports.find((report) => !report.upcoming);
+    expect(reported?.quarter).toBe('Q3 2026');
+    expect(reported?.reportDate).toBe(1_793_000_000);
+    expect(reported?.periodEnd).toBe(1_790_000_000);
+    expect(reported?.epsActual).toBe(2.68);
+    expect(reported?.epsEstimate).toBe(2.47);
+    expect(reported?.epsSurprisePercent).toBe(8.36);
+    expect(reported?.revenueActual).toBe(115_840_000_000);
+  });
+
+  it('parses Google Finance revenue estimate and surprise from the report card', () => {
+    const html = `
+      <div>Last report Nov 18, 2026 Fiscal period Q3 2027</div>
+      <div class="h1iDC">$2.68 / $2.47 +8.36% beat</div>
+      <div class="BlP9gf"><div class="ySQujc">Revenue / Est. (USD)</div>
+      <div class="h1iDC">115.84B / 108.71B +6.56% beat</div></div>
+    `;
+    const result = parseGoogleEarnings(html, now);
+    expect(result?.epsActual).toBe(2.68);
+    expect(result?.epsEstimate).toBe(2.47);
+    expect(result?.epsSurprisePercent).toBe(8.36);
+    expect(result?.revenueActual).toBe(115_840_000_000);
+    expect(result?.revenueEstimate).toBe(108_710_000_000);
+    expect(result?.revenueSurprisePercent).toBe(6.56);
+    expect(parseGoogleEarnings('<div>no report card</div>', now)).toBeNull();
   });
 
   it('ignores empty Yahoo payloads', () => {

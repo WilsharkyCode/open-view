@@ -23,6 +23,7 @@ const YAHOO_NEWS_OVERRIDES: Record<string, string> = {
   US10Y: '^TNX',
 };
 
+// FNV-1a hash used to derive a stable seed for simulated data.
 function hashSeed(input: string): number {
   let h = 2166136261;
   for (let i = 0; i < input.length; i++) {
@@ -32,6 +33,7 @@ function hashSeed(input: string): number {
   return h >>> 0;
 }
 
+// Seeded LCG so simulated payloads stay identical between reloads.
 function seededRand(seed: number): () => number {
   let s = seed || 1;
   return () => {
@@ -82,6 +84,7 @@ export function computeSpread(
   };
 }
 
+// Deterministic placeholder headlines/earnings when the feed is unavailable.
 function buildSimulatedNewsAndCalendar(
   symbol: string,
   assetType: AssetType
@@ -143,6 +146,7 @@ function buildSimulatedNewsAndCalendar(
   };
 }
 
+// Minimal shapes of the Yahoo search/quoteSummary responses we actually read.
 interface YahooSearchNews {
   uuid?: string;
   title?: string;
@@ -255,6 +259,7 @@ export async function getNewsAndCalendar(
   return buildSimulatedNewsAndCalendar(symbol, assetType);
 }
 
+// Fabricate a plausible book and tape around the last known price.
 function buildSimulatedDepthAndTrades(
   symbol: string,
   referencePrice: number
@@ -305,6 +310,7 @@ function buildSimulatedDepthAndTrades(
   };
 }
 
+// Wire shapes for the Binance depth and trades endpoints we consume.
 interface BinanceDepthPayload {
   lastUpdateId?: number;
   bids?: [string, string][];

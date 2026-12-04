@@ -5,6 +5,7 @@ import {
   MarketEventsResponse,
 } from '@/types/trading';
 import { getExchangeClock, getTimeZoneOffsetSeconds } from '@/lib/marketSession';
+import { getSymbolExchange } from '@/lib/symbols';
 import {
   filterEconomicEvents,
   isCompanySymbol,
@@ -25,7 +26,9 @@ import {
 
 const NY = 'America/New_York';
 const YAHOO_HEADERS = {
-  'User-Agent': 'Mozilla/5.0 (compatible; OpenView/0.1)',
+  'User-Agent':
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+  Accept: 'application/json, text/plain, */*',
 };
 
 const CALENDAR_URLS = [
@@ -38,6 +41,7 @@ const EARNINGS_CACHE_TTL_MS = 10 * 60 * 1000;
 const CALENDAR_PAST_DAYS = 7;
 const CALENDAR_FUTURE_DAYS = 21;
 
+// FNV-1a hash used to seed the deterministic simulated schedules.
 function hashSeed(input: string): number {
   let h = 2166136261;
   for (let i = 0; i < input.length; i++) {
@@ -47,6 +51,7 @@ function hashSeed(input: string): number {
   return h >>> 0;
 }
 
+// Seeded LCG so offline events do not change on every render.
 function seededRand(seed: number): () => number {
   let s = seed || 1;
   return () => {
@@ -55,6 +60,7 @@ function seededRand(seed: number): () => number {
   };
 }
 
+// Stable, URL-safe id fragment for a release title.
 function slug(value: string): string {
   return value
     .toLowerCase()
@@ -85,6 +91,7 @@ function textOrNull(value: unknown): string | null {
   return null;
 }
 
+// Minimal shape of a Forex Factory calendar row (all fields arrive as unknown).
 interface ForexFactoryEntry {
   title?: unknown;
   country?: unknown;
@@ -227,6 +234,7 @@ const FOMC_DECISION_DAYS = new Set([
   '2027-12-15',
 ]);
 
+// Jitter a forecast string slightly to fabricate a plausible actual value.
 function perturbValue(value: string | null, rand: () => number): string | null {
   if (!value) return null;
   const suffixMatch = value.match(/^(-?\d+(?:\.\d+)?)([KMB%])$/);
@@ -373,6 +381,7 @@ export function buildSimulatedEconomicEvents(nowSec: number): EconomicEvent[] {
 /* Earnings                                                            */
 /* ------------------------------------------------------------------ */
 
+// Fields of Yahoo's quoteSummary payload used to reconstruct earnings history.
 interface YahooQuoteSummaryEarnings {
   quoteSummary?: {
     result?: Array<{
@@ -393,6 +402,19 @@ interface YahooQuoteSummaryEarnings {
             date?: string | number;
             revenue?: { raw?: number };
             earnings?: { raw?: number };
+          }>;
+        };
+        /** Reported quarters with the real report date and surprise values. */
+        earningsChart?: {
+          quarterly?: Array<{
+            date?: string;
+            calendarQuarter?: string;
+            fiscalQuarter?: string;
+            actual?: { raw?: number };
+            estimate?: { raw?: number };
+            surprisePct?: string;
+            periodEndDate?: { raw?: number };
+            reportedDate?: { raw?: number };
           }>;
         };
       };
@@ -450,35 +472,78 @@ export function parseYahooEarnings(
     .sort((a, b) => (b.quarter?.raw ?? 0) - (a.quarter?.raw ?? 0));
 
   const reports: EarningsReport[] = [];
-  history.forEach((entry, index) => {
-    const periodEnd = entry.quarter?.raw as number;
-    const year = new Date(periodEnd * 1000).getUTCFullYear();
-    const quarter = normalizeQuarterLabel(entry.quarter?.fmt, year);
-    const epsActual = entry.epsActual?.raw ?? null;
-    const epsEstimate = entry.epsEstimate?.raw ?? null;
-    const reportedSurprise =
-      typeof entry.surprisePercent?.raw === 'number'
-        ? Number((entry.surprisePercent.raw * 100).toFixed(2))
-        : surprisePercent(epsActual, epsEstimate);
-    const revenueActual = revenueByQuarter.get(quarter) ?? null;
-    const reportDate =
-      nextReportDate !== null ? nextReportDate - (index + 1) * 91 * 86_400 : periodEnd;
+  const chartRows = result.earnings?.earningsChart?.quarterly ?? [];
 
-    reports.push({
-      id: `${symbol}-${quarter}`,
-      symbol,
-      quarter,
-      reportDate,
-      periodEnd,
-      epsEstimate,
-      epsActual,
-      epsSurprisePercent: reportedSurprise,
-      revenueEstimate: null,
-      revenueActual,
-      revenueSurprisePercent: null,
-      upcoming: false,
+  if (chartRows.length > 0) {
+    // Preferred path: earningsChart carries the actual report date, EPS
+    // estimate, and surprise — no need to guess dates from a 91-day cadence.
+    for (const row of chartRows) {
+      const periodEnd =
+        typeof row.periodEndDate?.raw === 'number' ? row.periodEndDate.raw : null;
+      const reported = typeof row.reportedDate?.raw === 'number' ? row.reportedDate.raw : null;
+      const reportDate = reported ?? periodEnd;
+      if (reportDate === null) continue;
+
+      const year = new Date(reportDate * 1000).getUTCFullYear();
+      const quarter = normalizeQuarterLabel(
+        row.calendarQuarter ?? row.fiscalQuarter ?? row.date,
+        year
+      );
+      const epsActual = typeof row.actual?.raw === 'number' ? row.actual.raw : null;
+      const epsEstimate = typeof row.estimate?.raw === 'number' ? row.estimate.raw : null;
+      const surprise = Number(row.surprisePct);
+      const key = financialsKey(row.date);
+
+      reports.push({
+        id: `${symbol}-${quarter}-${reportDate}`,
+        symbol,
+        quarter,
+        reportDate,
+        periodEnd,
+        epsEstimate,
+        epsActual,
+        epsSurprisePercent: Number.isFinite(surprise)
+          ? surprise
+          : surprisePercent(epsActual, epsEstimate),
+        revenueEstimate: null,
+        revenueActual: key ? revenueByQuarter.get(key) ?? null : null,
+        revenueSurprisePercent: null,
+        upcoming: false,
+      });
+    }
+  } else {
+    // Fallback when Yahoo omits earningsChart: derive report dates from the
+    // quarterly cadence around the next known call.
+    history.forEach((entry, index) => {
+      const periodEnd = entry.quarter?.raw as number;
+      const year = new Date(periodEnd * 1000).getUTCFullYear();
+      const quarter = normalizeQuarterLabel(entry.quarter?.fmt, year);
+      const epsActual = entry.epsActual?.raw ?? null;
+      const epsEstimate = entry.epsEstimate?.raw ?? null;
+      const reportedSurprise =
+        typeof entry.surprisePercent?.raw === 'number'
+          ? Number((entry.surprisePercent.raw * 100).toFixed(2))
+          : surprisePercent(epsActual, epsEstimate);
+      const revenueActual = revenueByQuarter.get(quarter) ?? null;
+      const reportDate =
+        nextReportDate !== null ? nextReportDate - (index + 1) * 91 * 86_400 : periodEnd;
+
+      reports.push({
+        id: `${symbol}-${quarter}`,
+        symbol,
+        quarter,
+        reportDate,
+        periodEnd,
+        epsEstimate,
+        epsActual,
+        epsSurprisePercent: reportedSurprise,
+        revenueEstimate: null,
+        revenueActual,
+        revenueSurprisePercent: null,
+        upcoming: false,
+      });
     });
-  });
+  }
 
   if (nextReportDate !== null) {
     const reportDate = nextReportDate;
@@ -577,22 +642,217 @@ export function buildSimulatedEarnings(symbol: string, nowSec: number): Earnings
   return next ? [...reported, next] : reported;
 }
 
+// Extra report-card fields scraped from Google Finance to fill Yahoo's gaps.
+interface EarningsSupplement {
+  reportDate: number;
+  epsActual: number | null;
+  epsEstimate: number | null;
+  epsSurprisePercent: number | null;
+  revenueActual: number | null;
+  revenueEstimate: number | null;
+  revenueSurprisePercent: number | null;
+}
+
+// Parse compact money strings such as `1.5B` into raw numbers.
+function parseCompactValue(raw: string): number | null {
+  const match = raw.trim().match(/^([+-]?[\d,.]+)\s*([BMK])?$/i);
+  if (!match) return null;
+  const value = Number(match[1].replace(/,/g, ''));
+  if (!Number.isFinite(value)) return null;
+  const suffix = match[2]?.toUpperCase();
+  const multiplier = suffix === 'B' ? 1e9 : suffix === 'M' ? 1e6 : suffix === 'K' ? 1e3 : 1;
+  return value * multiplier;
+}
+
+/**
+ * Google Finance embeds the latest report card (EPS + revenue actual / estimate
+ * / surprise) in its server-rendered HTML. Yahoo has revenue actuals but no
+ * historical revenue consensus, so this fills the missing cells.
+ */
+export function parseGoogleEarnings(
+  html: string,
+  nowSec: number
+): EarningsSupplement | null {
+  const marker = html.indexOf('Revenue / Est.');
+  if (marker < 0) return null;
+
+  const text = html
+    .slice(Math.max(0, marker - 8000), marker + 800)
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ');
+
+  const dateMatch = text.match(/Last report ([A-Z][a-z]{2} \d{1,2}, \d{4})/);
+  const reportDate = dateMatch
+    ? Date.parse(`${dateMatch[1]} 16:00:00 GMT`) / 1000
+    : NaN;
+  if (!Number.isFinite(reportDate) || reportDate > nowSec + 86_400) return null;
+
+  const eps = text.match(/\$([\d.]+)\s*\/\s*\$([\d.]+)\s*([+-][\d.]+)%/);
+  const revenue = text.match(
+    /([\d.]+[BMK])\s*\/\s*([\d.]+[BMK])\s*([+-][\d.]+)%/
+  );
+  const result: EarningsSupplement = {
+    reportDate,
+    epsActual: eps ? Number(eps[1]) : null,
+    epsEstimate: eps ? Number(eps[2]) : null,
+    epsSurprisePercent: eps ? Number(eps[3]) : null,
+    revenueActual: revenue ? parseCompactValue(revenue[1]) : null,
+    revenueEstimate: revenue ? parseCompactValue(revenue[2]) : null,
+    revenueSurprisePercent: revenue ? Number(revenue[3]) : null,
+  };
+  if (
+    result.epsActual === null &&
+    result.revenueActual === null &&
+    result.revenueEstimate === null
+  ) {
+    return null;
+  }
+  return result;
+}
+
+// Try both US listing venues; Google may only serve one of them.
+async function fetchGoogleEarningsSupplement(
+  symbol: string,
+  nowSec: number
+): Promise<EarningsSupplement | null> {
+  const primary = getSymbolExchange(symbol);
+  const exchanges =
+    primary === 'NYSE' ? ['NYSE', 'NASDAQ'] : ['NASDAQ', 'NYSE'];
+  for (const exchange of exchanges) {
+    try {
+      const res = await fetch(
+        `https://www.google.com/finance/quote/${encodeURIComponent(symbol)}:${exchange}`,
+        {
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; OpenView/0.1)' },
+          signal: AbortSignal.timeout(6000),
+          cache: 'no-store',
+        }
+      );
+      if (!res.ok) continue;
+      const parsed = parseGoogleEarnings(await res.text(), nowSec);
+      if (parsed) return parsed;
+    } catch {
+      // Try the other listing venue.
+    }
+  }
+  return null;
+}
+
+/** Fill only missing fields on the matching reported quarter. */
+function applyEarningsSupplement(
+  reports: EarningsReport[],
+  supplement: EarningsSupplement
+): EarningsReport[] {
+  const near = reports
+    .filter(
+      (report) =>
+        !report.upcoming &&
+        Math.abs(report.reportDate - supplement.reportDate) <= 14 * 86_400
+    )
+    .sort((a, b) => b.reportDate - a.reportDate)[0];
+  if (!near) return reports;
+
+  return reports.map((report) =>
+    report.id === near.id
+      ? {
+          ...report,
+          epsActual: report.epsActual ?? supplement.epsActual,
+          epsEstimate: report.epsEstimate ?? supplement.epsEstimate,
+          epsSurprisePercent: report.epsSurprisePercent ?? supplement.epsSurprisePercent,
+          revenueActual: report.revenueActual ?? supplement.revenueActual,
+          revenueEstimate: report.revenueEstimate ?? supplement.revenueEstimate,
+          revenueSurprisePercent:
+            report.revenueSurprisePercent ?? supplement.revenueSurprisePercent,
+        }
+      : report
+  );
+}
+
 const earningsCache = new Map<
   string,
   { fetchedAt: number; reports: EarningsReport[]; source: 'live' | 'simulated' }
 >();
 
-async function fetchYahooEarnings(symbol: string, nowSec: number): Promise<EarningsReport[]> {
+interface YahooAuth {
+  cookie: string;
+  crumb: string;
+  fetchedAt: number;
+}
+
+let yahooAuth: YahooAuth | null = null;
+const YAHOO_AUTH_TTL_MS = 30 * 60 * 1000;
+
+/**
+ * Yahoo's quoteSummary API now requires a session cookie plus a crumb. Without
+ * them every request returns 401 "Invalid Crumb" and the caller silently falls
+ * back to fabricated earnings, so acquire the pair once and reuse it.
+ */
+async function getYahooAuth(): Promise<YahooAuth | null> {
+  if (yahooAuth && Date.now() - yahooAuth.fetchedAt < YAHOO_AUTH_TTL_MS) {
+    return yahooAuth;
+  }
+  try {
+    const boot = await fetch('https://fc.yahoo.com', {
+      headers: YAHOO_HEADERS,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(5000),
+      cache: 'no-store',
+    });
+    const cookie = (boot.headers.get('set-cookie') ?? '').split(';')[0];
+    if (!cookie) return null;
+
+    const crumbRes = await fetch('https://query1.finance.yahoo.com/v1/test/getcrumb', {
+      headers: { ...YAHOO_HEADERS, Cookie: cookie },
+      signal: AbortSignal.timeout(5000),
+      cache: 'no-store',
+    });
+    if (!crumbRes.ok) return null;
+    const crumb = (await crumbRes.text()).trim();
+    if (!crumb) return null;
+
+    yahooAuth = { cookie, crumb, fetchedAt: Date.now() };
+    return yahooAuth;
+  } catch {
+    return null;
+  }
+}
+
+function clearYahooAuth(): void {
+  yahooAuth = null;
+}
+
+// Authenticated quoteSummary request carrying the cached cookie and crumb.
+async function requestQuoteSummary(
+  symbol: string,
+  auth: YahooAuth
+): Promise<Response> {
   const modules = 'calendarEvents,earningsHistory,earnings,earningsTrend';
   const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(
     symbol
-  )}?modules=${modules}`;
-  const res = await fetch(url, {
-    headers: YAHOO_HEADERS,
+  )}?modules=${modules}&crumb=${encodeURIComponent(auth.crumb)}`;
+  return fetch(url, {
+    headers: { ...YAHOO_HEADERS, Cookie: auth.cookie },
     signal: AbortSignal.timeout(6000),
     cache: 'no-store',
   });
+}
+
+// Refresh the crumb once on 401/403, then fall back to simulated data.
+async function fetchYahooEarnings(symbol: string, nowSec: number): Promise<EarningsReport[]> {
+  let auth = await getYahooAuth();
+  if (!auth) return [];
+
+  let res = await requestQuoteSummary(symbol, auth);
+  if (res.status === 401 || res.status === 403) {
+    // A rotated crumb invalidates the cached pair — refresh and retry once.
+    clearYahooAuth();
+    auth = await getYahooAuth();
+    if (!auth) return [];
+    res = await requestQuoteSummary(symbol, auth);
+  }
   if (!res.ok) return [];
+
   const payload = (await res.json()) as YahooQuoteSummaryEarnings;
   return parseYahooEarnings(symbol, payload, nowSec);
 }
@@ -618,8 +878,10 @@ export async function getEarningsReports(
   try {
     const live = await fetchYahooEarnings(symbol, nowSec);
     if (live.length > 0) {
-      earningsCache.set(symbol, { fetchedAt: Date.now(), reports: live, source: 'live' });
-      return { reports: live, source: 'live' };
+      const supplement = await fetchGoogleEarningsSupplement(symbol, nowSec);
+      const reports = supplement ? applyEarningsSupplement(live, supplement) : live;
+      earningsCache.set(symbol, { fetchedAt: Date.now(), reports, source: 'live' });
+      return { reports, source: 'live' };
     }
   } catch {
     // Fall through to the simulated schedule.
@@ -634,6 +896,7 @@ export async function getEarningsReports(
 /* Composition                                                         */
 /* ------------------------------------------------------------------ */
 
+/** Live two-week macro calendar, or the simulated schedule when unavailable. */
 export async function getEconomicCalendar(
   nowSec: number
 ): Promise<{ events: EconomicEvent[]; source: 'live' | 'simulated' }> {

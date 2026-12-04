@@ -25,16 +25,17 @@ html[data-font-size="small"] {
 
 html[data-font-size="medium"] {
   font-size: 20px;
-  --ov-text-scale: 1.16;
+  --ov-text-scale: 1.3;
 }
 
 html[data-font-size="large"] {
   font-size: 22px;
-  --ov-text-scale: 1.32;
+  --ov-text-scale: 1.5;
 }
 
 /* Font-size tiers: medium uses the former large sizing; small is the former
    medium, and large steps up once more. */
+[class*="text-[8px]"] { font-size: calc(10px * var(--ov-text-scale)) !important; }
 [class*="text-[9px]"] { font-size: calc(11px * var(--ov-text-scale)) !important; }
 [class*="text-[10px]"] { font-size: calc(12px * var(--ov-text-scale)) !important; }
 [class*="text-[11px]"] { font-size: calc(13px * var(--ov-text-scale)) !important; }
@@ -47,15 +48,15 @@ html[data-font-size="large"] {
 .ov-watch-row .ov-watch-price,
 .ov-watch-row .ov-watch-change,
 .ov-watch-row .ov-watch-chg {
-  font-size: calc(10px * var(--ov-text-scale)) !important;
+  font-size: calc(10.5px * var(--ov-text-scale)) !important;
 }
 
 .ov-watch-row .ov-watch-ticker {
-  font-size: calc(11px * var(--ov-text-scale)) !important;
+  font-size: calc(12px * var(--ov-text-scale)) !important;
 }
 
 .ov-watch-row .ov-watch-name {
-  font-size: calc(9px * var(--ov-text-scale)) !important;
+  font-size: calc(10px * var(--ov-text-scale)) !important;
 }
 
 /* watchlist compaction v2 */
@@ -116,9 +117,9 @@ html[data-theme="cyberdeck"] {
 html[data-theme="cyberdeck"] body {
   background-color: #05070a;
   background-image:
-    radial-gradient(ellipse at 50% 0%, rgba(255, 38, 54, 0.18), transparent 62%),
-    linear-gradient(rgba(255, 60, 70, 0.055) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 60, 70, 0.055) 1px, transparent 1px);
+    radial-gradient(ellipse at 50% 0%, rgba(255, 212, 0, 0.16), transparent 62%),
+    linear-gradient(rgba(255, 212, 0, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 212, 0, 0.05) 1px, transparent 1px);
   background-size: auto, 34px 34px, 34px 34px;
   color: #d8f6ff;
 }
@@ -134,7 +135,7 @@ html[data-theme="cyberdeck"] body::before {
     to bottom,
     rgba(0, 0, 0, 0) 0,
     rgba(0, 0, 0, 0) 2px,
-    rgba(255, 40, 55, 0.035) 3px,
+    rgba(255, 212, 0, 0.035) 3px,
     rgba(0, 0, 0, 0) 4px
   );
 }
@@ -164,33 +165,65 @@ html[data-theme="cyberdeck"] [class*="bg-gradient"].text-white {
   color: #ffffff !important;
 }
 
-/* Accent becomes neon red for blocks, cyan for labels and outlines. */
+/* Accent becomes neon yellow for blocks, labels and outlines. */
 html[data-theme="cyberdeck"] [class*="bg-[#2962ff]"] {
-  background-color: #e8172e !important;
-  box-shadow: 0 0 10px rgba(255, 43, 43, 0.45);
+  background-color: #ffd400 !important;
+  box-shadow: 0 0 10px rgba(255, 212, 0, 0.45);
 }
-html[data-theme="cyberdeck"] [class*="bg-[#2962ff]"][class*="/10"] { background-color: rgba(232, 23, 46, 0.12) !important; box-shadow: none; }
-html[data-theme="cyberdeck"] [class*="bg-[#2962ff]"][class*="/12"] { background-color: rgba(232, 23, 46, 0.16) !important; box-shadow: none; }
-html[data-theme="cyberdeck"] [class*="bg-[#2962ff]"][class*="/15"] { background-color: rgba(232, 23, 46, 0.2) !important; box-shadow: none; }
-html[data-theme="cyberdeck"] [class*="bg-[#2962ff]"][class*="/20"] { background-color: rgba(232, 23, 46, 0.24) !important; box-shadow: none; }
-html[data-theme="cyberdeck"] [class*="bg-[#1e53e5]"] { background-color: #ff3b46 !important; }
+html[data-theme="cyberdeck"] [class*="bg-[#2962ff]"][class*="/10"] { background-color: rgba(255, 212, 0, 0.12) !important; box-shadow: none; }
+html[data-theme="cyberdeck"] [class*="bg-[#2962ff]"][class*="/12"] { background-color: rgba(255, 212, 0, 0.16) !important; box-shadow: none; }
+html[data-theme="cyberdeck"] [class*="bg-[#2962ff]"][class*="/15"] { background-color: rgba(255, 212, 0, 0.2) !important; box-shadow: none; }
+html[data-theme="cyberdeck"] [class*="bg-[#2962ff]"][class*="/20"] { background-color: rgba(255, 212, 0, 0.24) !important; box-shadow: none; }
+html[data-theme="cyberdeck"] [class*="bg-[#1e53e5]"] { background-color: #ffd400 !important; }
 html[data-theme="cyberdeck"] [class*="border-[#2962ff]"] {
-  border-color: #00e5ff !important;
-  box-shadow: 0 0 8px rgba(0, 229, 255, 0.22);
+  border-color: #ffd400 !important;
+  box-shadow: 0 0 8px rgba(255, 212, 0, 0.28);
 }
-html[data-theme="cyberdeck"] [class*="text-[#2962ff]"] { color: #00e5ff !important; }
+html[data-theme="cyberdeck"] [class*="text-[#2962ff]"] { color: #ffd400 !important; }
+
+/* Topbar and sidebar buttons share the side-rail plate design: plain dark
+   plates when idle, yellow when selected. */
+html[data-theme="cyberdeck"] header button,
+html[data-theme="cyberdeck"] aside button {
+  border: 0 !important;
+  border-radius: 4px;
+  box-shadow: none !important;
+}
+
+html[data-theme="cyberdeck"] header button:not([class*="bg-[#2962ff]/20"]),
+html[data-theme="cyberdeck"] aside button:not([class*="bg-[#2962ff]/20"]) {
+  background-color: transparent !important;
+  color: #8ed6e6 !important;
+}
+
+html[data-theme="cyberdeck"] header button:hover:not([class*="bg-[#2962ff]/20"]),
+html[data-theme="cyberdeck"] aside button:hover:not([class*="bg-[#2962ff]/20"]) {
+  background-color: rgba(50, 66, 82, 0.95) !important;
+}
+
+html[data-theme="cyberdeck"] header button[class*="bg-[#2962ff]/20"],
+html[data-theme="cyberdeck"] aside button[class*="bg-[#2962ff]/20"] {
+  background-color: rgba(255, 212, 0, 0.16) !important;
+  color: #ffd400 !important;
+}
+
+html[data-theme="cyberdeck"] aside .ov-watch-ticker { color: #a8d8ff !important; }
+html[data-theme="cyberdeck"] aside .ov-watch-name { color: #7fa8c9 !important; }
 
 /* Up/down colours intensify to terminal green/red. */
 html[data-theme="cyberdeck"] [class*="text-[#089981]"] { color: #39ff14 !important; }
 html[data-theme="cyberdeck"] [class*="text-[#f23645]"] { color: #ff3b3b !important; }
+
+html[data-theme="cyberdeck"] header {
+  border-color: rgba(255, 212, 0, 0.35) !important;
+}
 
 html[data-theme="cyberdeck"] header,
 html[data-theme="cyberdeck"] [role="dialog"] {
   clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
 }
 
-/* Watchlist rows: framed dark-red plates when idle, solid red when selected.
-   The selected plate is a translucent red with a soft pulsing halo. */
+/* Watchlist rows: light-blue framed plates when idle, yellow when selected. */
 html[data-theme="cyberdeck"] .ov-watch-row-wrap {
   margin: 2px 4px;
 }
@@ -198,20 +231,24 @@ html[data-theme="cyberdeck"] .ov-watch-row-wrap {
 html[data-theme="cyberdeck"] .ov-watch-row {
   padding-top: 8px;
   padding-bottom: 8px;
-  border: 1px solid rgba(255, 47, 58, 0.42) !important;
-  background: rgba(26, 5, 9, 0.72) !important;
+  border: 1px solid rgba(140, 205, 255, 0.5) !important;
+  background: rgba(8, 18, 28, 0.75) !important;
   box-shadow: none !important;
   clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px));
 }
 
 html[data-theme="cyberdeck"] .ov-watch-row:hover {
-  background: rgba(58, 8, 16, 0.85) !important;
-  border-color: rgba(255, 59, 70, 0.75) !important;
+  background: rgba(16, 34, 52, 0.85) !important;
+  border-color: rgba(180, 225, 255, 0.85) !important;
 }
 
 html[data-theme="cyberdeck"] .ov-watch-row[data-active="true"] {
-  background: linear-gradient(90deg, rgba(200, 31, 46, 0.5), rgba(143, 20, 32, 0.5)) !important;
-  border-color: #ff5560 !important;
+  background: linear-gradient(90deg, rgba(200, 160, 0, 0.5), rgba(143, 110, 0, 0.5)) !important;
+  border-color: #ffd400 !important;
+}
+
+html[data-theme="cyberdeck"] .ov-watch-row[data-active="true"] .ov-watch-ticker {
+  color: #ffd400 !important;
 }
 
 /* The wrapper is not clipped, so its glow can spill outside the row frame. */
@@ -221,10 +258,10 @@ html[data-theme="cyberdeck"] .ov-watch-row-wrap[data-active="true"] {
 
 @keyframes ov-cyber-glow {
   0%, 100% {
-    box-shadow: 0 0 6px rgba(255, 47, 58, 0.25), 0 0 14px rgba(255, 47, 58, 0.1);
+    box-shadow: 0 0 6px rgba(255, 212, 0, 0.25), 0 0 14px rgba(255, 212, 0, 0.1);
   }
   50% {
-    box-shadow: 0 0 14px rgba(255, 47, 58, 0.6), 0 0 28px rgba(255, 47, 58, 0.28);
+    box-shadow: 0 0 14px rgba(255, 212, 0, 0.6), 0 0 28px rgba(255, 212, 0, 0.28);
   }
 }
 
@@ -243,6 +280,20 @@ html[data-theme="cyberdeck"] .ov-watch-row[data-active="true"] .ov-watch-badge {
   background: rgba(255, 216, 77, 0.22) !important;
   color: #ffe28a !important;
   border: 1px solid rgba(255, 216, 77, 0.5);
+}
+
+/* Sidebar controls share the topbar's yellow HUD framing. */
+html[data-theme="cyberdeck"] aside :not(.ov-watch-row)[class*="border-[#2a2e39]"] {
+  border-color: rgba(255, 212, 0, 0.3) !important;
+}
+
+html[data-theme="cyberdeck"] aside button {
+  border-radius: 4px;
+}
+
+html[data-theme="cyberdeck"] aside button:hover {
+  background-color: rgba(255, 212, 0, 0.14) !important;
+  color: #ffd400 !important;
 }
 
 ::-webkit-scrollbar {
@@ -267,8 +318,35 @@ html[data-theme="light"] ::-webkit-scrollbar-track { background: #ffffff; }
 html[data-theme="light"] ::-webkit-scrollbar-thumb { background: #d1d5db; }
 html[data-theme="light"] ::-webkit-scrollbar-thumb:hover { background: #9ca3af; }
 html[data-theme="cyberdeck"] ::-webkit-scrollbar-track { background: #05070a; }
-html[data-theme="cyberdeck"] ::-webkit-scrollbar-thumb { background: #ff2f3a88; }
-html[data-theme="cyberdeck"] ::-webkit-scrollbar-thumb:hover { background: #00e5ffaa; }
+html[data-theme="cyberdeck"] ::-webkit-scrollbar-thumb { background: #ffd40088; }
+html[data-theme="cyberdeck"] ::-webkit-scrollbar-thumb:hover { background: #ffd400cc; }
+
+/* The watchlist and details panels reveal their scrollbar only on hover. */
+.ov-hover-scroll {
+  scrollbar-width: none;
+}
+
+.ov-hover-scroll::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.ov-hover-scroll:hover {
+  scrollbar-width: thin;
+}
+
+.ov-hover-scroll:hover::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.ov-hover-scroll:hover::-webkit-scrollbar-thumb {
+  background: #2a2e39;
+  border-radius: 3px;
+}
+
+html[data-theme="light"] .ov-hover-scroll:hover::-webkit-scrollbar-thumb { background: #d1d5db; }
+html[data-theme="cyberdeck"] .ov-hover-scroll:hover::-webkit-scrollbar-thumb { background: #ffd40088; }
 
 /* Watchlist price ticks: a brief background/colour flash on every new price. */
 @keyframes ov-tick-up {

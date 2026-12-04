@@ -29,6 +29,7 @@ interface SymbolSearchModalProps {
   onAddToWatchlist: (item: WatchlistItem) => void;
 }
 
+/** Symbol search palette with category filters and keyboard navigation. */
 export default function SymbolSearchModal({
   open,
   watchlistSymbols,
@@ -36,6 +37,7 @@ export default function SymbolSearchModal({
   onSelectSymbol,
   onAddToWatchlist,
 }: SymbolSearchModalProps) {
+  // Refs shared with the inner component for input focus and list scrolling.
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -64,6 +66,7 @@ interface InnerProps {
   onAddToWatchlist: (item: WatchlistItem) => void;
 }
 
+// Actual search UI; remounting it on each open resets the input and filters.
 function SymbolSearchInner({
   inputRef,
   listRef,
@@ -72,6 +75,7 @@ function SymbolSearchInner({
   onSelectSymbol,
   onAddToWatchlist,
 }: InnerProps) {
+  // Query, active category and currently highlighted result index.
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<'all' | SymbolCategory>('all');
   const [highlightIndex, setHighlightIndex] = useState(0);
@@ -128,11 +132,13 @@ function SymbolSearchInner({
 
   const totalItems = results.length + (customEntry ? 1 : 0);
 
+  // Update the query and reset the keyboard highlight to the first result.
   const handleQueryChange = useCallback((value: string) => {
     setQuery(value);
     setHighlightIndex(0);
   }, []);
 
+  // Switch category and reset the keyboard highlight to the first result.
   const handleTabChange = useCallback((t: 'all' | SymbolCategory) => {
     setTab(t);
     setHighlightIndex(0);
@@ -146,6 +152,7 @@ function SymbolSearchInner({
     el?.scrollIntoView({ block: 'nearest' });
   }, [highlightIndex, listRef]);
 
+  // Optionally add to the watchlist, chart the symbol and close the palette.
   const handleSelect = useCallback(
     (item: WatchlistItem, addToWatchlist: boolean) => {
       if (addToWatchlist) {
@@ -157,6 +164,7 @@ function SymbolSearchInner({
     [onAddToWatchlist, onSelectSymbol, onClose]
   );
 
+  // Arrow keys move the highlight, Enter selects and Escape closes.
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
